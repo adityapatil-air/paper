@@ -8,6 +8,13 @@ const Header = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 12);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuButtonRef = useRef(null);
 
@@ -48,7 +55,7 @@ const Header = () => {
   };
 
   return (
-    <header className="site-header">
+    <header className={`site-header${scrolled ? ' is-scrolled' : ''}`}>
       <div className="institutional-bar">
         <div><span className="institutional-main">International Peer-Reviewed Open Access Journal</span><span className="institutional-extra">&nbsp;|&nbsp; Buildsoftech Publication &nbsp;|&nbsp; ISSN: 3139-5961</span><span className="institutional-mobile">Open Access · ISSN 3139-5961</span></div>
         <div className="institutional-links">

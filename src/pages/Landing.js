@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { mockAPI } from '../data/mockData';
 import CurrentIssue from '../components/CurrentIssue';
@@ -6,6 +6,7 @@ import heroIllustration from '../assets/hero-illustration.webp';
 import ArticleCard from '../components/ArticleCard';
 import Icon from '../components/ui/Icon';
 import { sortSpecialIssues } from '../config/specialIssues';
+import useHeroMotion from '../components/motion/HeroMotion';
 
 const JournalIcon = ({ name }) => <span className="fact-icon" aria-hidden="true"><Icon name={name} size={22} /></span>;
 
@@ -53,14 +54,19 @@ const Landing = () => {
 
 
 
+  const heroRef = useRef(null);
+  const netRef = useRef(null);
+  useHeroMotion(heroRef, netRef);
+
   return (
     <div className="landing-page">
-      <section className="journal-hero">
+      <section className="journal-hero" ref={heroRef}>
+        <div className="hero-net" ref={netRef} aria-hidden="true" />
         <div className="journal-container hero-grid">
           <div className="hero-copy">
             <span className="hero-badge"><span className="dot-live" /> Peer-reviewed · Open access · ISSN 3139-5961</span>
             <p className="eyebrow">INTERNATIONAL JOURNAL OF</p>
-            <h1>Engineering Practices<br />and Applications</h1>
+            <h1><span className="hero-title-mask"><span className="hero-title-line">Engineering Practices</span></span><span className="hero-title-mask"><span className="hero-title-line">and Applications</span></span></h1>
             <p className="hero-description">A peer-reviewed, open-access journal advancing research, innovation, and real-world applications across engineering disciplines.</p>
             <div className="hero-actions"><Link to="/submitform" className="button button-primary">Submit Manuscript <span>→</span></Link><Link to="/journal-issues" className="button button-outline">View Current Issue</Link></div>
           </div>

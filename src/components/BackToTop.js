@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getLenis } from './motion/SmoothScroll';
 
 const BackToTop = () => {
   const [isVisible, setIsVisible] = useState(false);
@@ -17,10 +18,9 @@ const BackToTop = () => {
   }, []);
 
   const scrollToTop = () => {
-    window.scrollTo({
-      top: 0,
-      behavior: 'smooth'
-    });
+    const lenis = getLenis();
+    if (lenis) lenis.scrollTo(0);
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   if (!isVisible) {

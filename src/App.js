@@ -8,6 +8,7 @@ import Footer from './components/Footer';
 import BackToTop from './components/BackToTop';
 import LoadingSpinner from './components/LoadingSpinner';
 import RouteTitle from './components/RouteTitle';
+import SmoothScroll from './components/motion/SmoothScroll';
 
 // Pages
 
@@ -44,6 +45,7 @@ function App() {
       <ToastProvider>
       <Router>
         <RouteTitle />
+        <SmoothScroll />
         <div className="min-h-screen flex flex-col">
           <a href="#main-content" className="skip-link">Skip to main content</a>
           <Header />

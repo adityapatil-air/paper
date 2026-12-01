@@ -1274,3 +1274,20 @@ select.form-select::-ms-expand{display:none}
   .journal-brand{margin-right:32px}
   .primary-nav{gap:clamp(16px,1.4vw,24px)}
 }
+/* ---------- motion: Lenis, GSAP, Vanta ---------- */
+.hero-net{position:absolute;inset:0;z-index:0;opacity:0;transition:opacity 1.2s var(--ease)}
+.hero-net.is-ready{opacity:.85}
+.hero-net canvas{display:block}
+.journal-hero .hero-grid{position:relative;z-index:1}
+.journal-hero::after{content:'';position:absolute;inset:0;z-index:0;pointer-events:none;background:radial-gradient(120% 90% at 18% 40%,rgba(6,47,80,.72),rgba(6,47,80,0) 62%)}
+.hero-title-mask{display:block;overflow:hidden;padding-bottom:.06em}
+.hero-title-line{display:block;will-change:transform}
+.hero-badge{backdrop-filter:blur(6px)}
+.site-header .main-nav-wrap{transition:box-shadow .3s var(--ease),background-color .3s var(--ease)}
+.site-header.is-scrolled .main-nav-wrap{background:rgba(255,255,255,.88);backdrop-filter:saturate(1.4) blur(10px);box-shadow:0 8px 24px rgba(9,45,76,.08)}
+.article-card,.board-card,.issue-card,.fact{transition:transform .35s var(--ease),box-shadow .35s var(--ease),border-color .35s var(--ease)}
+@media(hover:hover){
+  .article-card:hover,.board-card:hover{transform:translateY(-6px);box-shadow:var(--sh-md);border-color:#cfe2f3}
+  .issue-card:hover{box-shadow:var(--sh-sm);border-color:#cfe2f3}
+}
+@media(prefers-reduced-motion:reduce){.hero-net{display:none}.article-card:hover,.board-card:hover{transform:none}}
