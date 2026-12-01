@@ -35,12 +35,12 @@ const useHeroMotion = (heroRef, netRef) => {
           minWidth: 200,
           scale: 1,
           scaleMobile: 1,
-          color: 0x3ba0f2,
+          // Opaque navy so the white lines blend additively and glow; the CSS tint above restores the blue gradient.
+          color: 0xffffff,
           backgroundColor: 0x062f50,
-          backgroundAlpha: 0,
-          points: 11,
-          maxDistance: 21,
-          spacing: 17,
+          points: 7,
+          maxDistance: 23,
+          spacing: 22,
           showDots: true,
         });
         netRef.current.classList.add('is-ready');

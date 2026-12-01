@@ -1276,10 +1276,10 @@ select.form-select::-ms-expand{display:none}
 }
 /* ---------- motion: Lenis, GSAP, Vanta ---------- */
 .hero-net{position:absolute;inset:0;z-index:0;opacity:0;transition:opacity 1.2s var(--ease)}
-.hero-net.is-ready{opacity:.85}
+.hero-net.is-ready{opacity:1}
 .hero-net canvas{display:block}
 .journal-hero .hero-grid{position:relative;z-index:1}
-.journal-hero::after{content:'';position:absolute;inset:0;z-index:0;pointer-events:none;background:radial-gradient(120% 90% at 18% 40%,rgba(6,47,80,.72),rgba(6,47,80,0) 62%)}
+.journal-hero::after{content:'';position:absolute;inset:0;z-index:0;pointer-events:none;background:radial-gradient(110% 90% at 15% 45%,rgba(6,47,80,.55),rgba(6,47,80,0) 60%),linear-gradient(110deg,rgba(6,47,80,0) 35%,rgba(10,108,200,.45))}
 .hero-title-mask{display:block;overflow:hidden;padding-bottom:.06em}
 .hero-title-line{display:block;will-change:transform}
 .hero-badge{backdrop-filter:blur(6px)}
