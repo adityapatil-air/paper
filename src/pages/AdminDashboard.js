@@ -518,7 +518,8 @@ const AdminDashboard = () => {
   };
 
   const handleRemoveEditorialMember = (id) => {
-    setEditorialBoard((prev) => (prev || []).filter((m) => m.id !== id));
+    const member = (editorialBoard || []).find((m) => m.id === id);
+    persistEditorialBoard((editorialBoard || []).filter((m) => m.id !== id), `${member?.name || 'Member'} removed from the Editorial Board.`);
   };
 
   const openAddEditorialModal = () => {
@@ -618,40 +619,41 @@ const AdminDashboard = () => {
     }
 
     if (editingEditorialId) {
-      setEditorialBoard((prev) =>
-        (prev || []).map((m) => (m.id === editingEditorialId ? { ...m, ...trimmed } : m))
+      persistEditorialBoard(
+        (editorialBoard || []).map((m) => (m.id === editingEditorialId ? { ...m, ...trimmed } : m)),
+        `${trimmed.name} updated.`,
       );
     } else {
       const newId = `m_${Date.now()}_${Math.random().toString(16).slice(2)}`;
-      setEditorialBoard((prev) => ([
-        ...(prev || []),
-        { id: newId, ...trimmed },
-      ]));
+      persistEditorialBoard([...(editorialBoard || []), { id: newId, ...trimmed }], `${trimmed.name} added to the Editorial Board.`);
     }
 
     closeEditorialModal();
   };
 
-  const handleSaveEditorialBoard = async () => {
+  // Every change (add, edit, remove, reorder) goes live at once; a failed save restores the stored list.
+  async function persistEditorialBoard(next, successMessage) {
     if (!editorialBoardReady) return;
+    const previous = editorialBoard;
+    setEditorialBoard(next);
     try {
       setEditorialBoardSaving(true);
-      const result = await mockAPI.saveEditorialBoard(editorialBoard);
+      const result = await mockAPI.saveEditorialBoard(next);
       if (result.success) {
-        toast.success('Editorial Board updated successfully.');
-        if (Array.isArray(result.board)) {
-          setEditorialBoard(result.board);
-        }
+        if (Array.isArray(result.board)) setEditorialBoard(result.board);
+        if (successMessage) toast.success(`${successMessage} It is live on the site.`);
       } else {
-        toast.error(result.error || 'Failed to save Editorial Board.');
+        setEditorialBoard(previous);
+        toast.error(`${result.error || 'Failed to save the Editorial Board.'} Nothing was changed on the site.`);
       }
     } catch (err) {
       console.error('Failed to save editorial board', err);
-      toast.error('Failed to save Editorial Board.');
+      setEditorialBoard(previous);
+      toast.error('Failed to save the Editorial Board. Nothing was changed on the site.');
     } finally {
       setEditorialBoardSaving(false);
     }
-  };
+  }
 
   const [draggingEditorialId, setDraggingEditorialId] = useState(null);
 
@@ -668,19 +670,7 @@ const AdminDashboard = () => {
       sortOrder: idx,
     }));
 
-    setEditorialBoard(normalized);
-
-    try {
-      setEditorialBoardSaving(true);
-      const result = await mockAPI.saveEditorialBoard(normalized);
-      if (result.success && Array.isArray(result.board)) {
-        setEditorialBoard(result.board);
-      }
-    } catch (err) {
-      console.error('Failed to persist editorial board order', err);
-    } finally {
-      setEditorialBoardSaving(false);
-    }
+    persistEditorialBoard(normalized);
   };
 
   const handlePublishPaper = async (paperId, doi) => {
@@ -1675,15 +1665,13 @@ const AdminDashboard = () => {
                 <div className="dash-panel-head">
                   <div>
                     <h2 id="sec-board">Editorial board</h2>
-                    <p>Drag or use the arrow buttons to reorder (saved automatically). Select a member to edit.</p>
+                    <p>Every change (add, edit, remove, reorder) is saved and goes live on the site immediately. Select a member to edit.</p>
                   </div>
                   <div className="row-actions">
                     <button type="button" onClick={openAddEditorialModal} disabled={!editorialBoardReady} className="button button-ghost button-small">
                       <Icon name="plus" size={15} /> Add member
                     </button>
-                    <button type="button" onClick={handleSaveEditorialBoard} disabled={editorialBoardSaving || !editorialBoardReady} className="button button-primary button-small">
-                      {editorialBoardSaving ? <><Spinner size="sm" /> Saving…</> : 'Save'}
-                    </button>
+                    {editorialBoardSaving && <span className="status-note" role="status"><Spinner size="sm" /> Saving…</span>}
                   </div>
                 </div>
 
@@ -2161,7 +2149,7 @@ const AdminDashboard = () => {
         open={confirmMemberDelete}
         tone="danger"
         title="Remove this member?"
-        message="The member will be removed from the list. Select Save on the board to publish the change."
+        message="The member is removed from the public Editorial Board page right away."
         confirmLabel="Remove member"
         onCancel={() => setConfirmMemberDelete(false)}
         onConfirm={() => {
