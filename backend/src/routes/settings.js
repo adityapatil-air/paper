@@ -144,6 +144,26 @@ router.post('/editorial-board', requireAdmin, async (req, res) => {
 
     const normalized = cleaned.map((m, idx) => ({ ...m, sortOrder: idx }));
 
+    // Keep the board being replaced, so a mistaken save can be undone.
+    const { data: current, error: currentError } = await supabase
+      .from(SETTINGS_TABLE)
+      .select('value')
+      .eq('key', EDITORIAL_BOARD_KEY)
+      .maybeSingle();
+    if (currentError) {
+      console.error('Error reading editorial board before save', currentError);
+      return res.status(500).json({ success: false, error: 'Failed to save editorial board.' });
+    }
+    if (Array.isArray(current?.value) && current.value.length) {
+      const { error: backupError } = await supabase
+        .from(SETTINGS_TABLE)
+        .upsert({ key: `${EDITORIAL_BOARD_KEY}_previous`, value: { savedAt: new Date().toISOString(), board: current.value }, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+      if (backupError) {
+        console.error('Error backing up editorial board', backupError);
+        return res.status(500).json({ success: false, error: 'Failed to save editorial board.' });
+      }
+    }
+
     const { error } = await supabase
       .from(SETTINGS_TABLE)
       .upsert({

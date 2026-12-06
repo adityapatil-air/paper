@@ -146,6 +146,9 @@ const AdminDashboard = () => {
 
   const [editorialBoard, setEditorialBoard] = useState([]);
   const [editorialBoardLoading, setEditorialBoardLoading] = useState(false);
+  // A failed load must never look like an empty board: saving then would erase every member.
+  const [editorialBoardError, setEditorialBoardError] = useState('');
+  const [editorialBoardReload, setEditorialBoardReload] = useState(0);
   const [editorialBoardSaving, setEditorialBoardSaving] = useState(false);
   const [editorialSearchTerm, setEditorialSearchTerm] = useState('');
   const [showEditorialModal, setShowEditorialModal] = useState(false);
@@ -418,15 +421,18 @@ const AdminDashboard = () => {
     const loadEditorialBoard = async () => {
       try {
         setEditorialBoardLoading(true);
+        setEditorialBoardError('');
         const result = await mockAPI.getEditorialBoard();
-        if (result.success && Array.isArray(result.board)) {
-          setEditorialBoard(result.board);
+        if (result.success) {
+          setEditorialBoard(Array.isArray(result.board) ? result.board : []);
         } else {
-          setEditorialBoard([]);
+          setEditorialBoard(null);
+          setEditorialBoardError(result.error || 'The editorial board could not be loaded.');
         }
       } catch (err) {
         console.error('Failed to load editorial board', err);
-        setEditorialBoard([]);
+        setEditorialBoard(null);
+        setEditorialBoardError('The editorial board could not be loaded.');
       } finally {
         setEditorialBoardLoading(false);
       }
@@ -435,7 +441,9 @@ const AdminDashboard = () => {
     if (user && user.role === 'admin') {
       loadEditorialBoard();
     }
-  }, [user]);
+  }, [user, editorialBoardReload]);
+
+  const editorialBoardReady = !editorialBoardLoading && !editorialBoardError && Array.isArray(editorialBoard);
 
   const handleAssignReviewer = async () => {
     if (!selectedPaper || !selectedReviewer) return;
@@ -625,6 +633,7 @@ const AdminDashboard = () => {
   };
 
   const handleSaveEditorialBoard = async () => {
+    if (!editorialBoardReady) return;
     try {
       setEditorialBoardSaving(true);
       const result = await mockAPI.saveEditorialBoard(editorialBoard);
@@ -647,6 +656,7 @@ const AdminDashboard = () => {
   const [draggingEditorialId, setDraggingEditorialId] = useState(null);
 
   const reorderEditorialBoard = async (fromIndex, toIndex) => {
+    if (!editorialBoardReady) return;
     if (fromIndex === toIndex) return;
 
     const next = (editorialBoard || []).slice();
@@ -1668,10 +1678,10 @@ const AdminDashboard = () => {
                     <p>Drag or use the arrow buttons to reorder (saved automatically). Select a member to edit.</p>
                   </div>
                   <div className="row-actions">
-                    <button type="button" onClick={openAddEditorialModal} className="button button-ghost button-small">
+                    <button type="button" onClick={openAddEditorialModal} disabled={!editorialBoardReady} className="button button-ghost button-small">
                       <Icon name="plus" size={15} /> Add member
                     </button>
-                    <button type="button" onClick={handleSaveEditorialBoard} disabled={editorialBoardSaving} className="button button-primary button-small">
+                    <button type="button" onClick={handleSaveEditorialBoard} disabled={editorialBoardSaving || !editorialBoardReady} className="button button-primary button-small">
                       {editorialBoardSaving ? <><Spinner size="sm" /> Saving…</> : 'Save'}
                     </button>
                   </div>
@@ -1688,6 +1698,16 @@ const AdminDashboard = () => {
                   <div className="skeleton-table" aria-busy="true">
                     {[0, 1, 2].map((i) => <div key={i} className="skeleton-row"><Skeleton width="45%" /><Skeleton width="25%" /></div>)}
                   </div>
+                ) : editorialBoardError ? (
+                  <Alert
+                    type="error"
+                    title="The board didn’t load"
+                    message={`${editorialBoardError} Nothing has been changed. Adding or saving is turned off until it loads, so the current members aren’t overwritten.`}
+                  >
+                    <button type="button" className="button button-light button-small" onClick={() => setEditorialBoardReload((n) => n + 1)}>
+                      <Icon name="refresh" size={15} /> Try again
+                    </button>
+                  </Alert>
                 ) : (editorialBoard || []).length === 0 ? (
                   <EmptyState
                     compact
