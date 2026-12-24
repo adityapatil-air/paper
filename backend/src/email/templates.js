@@ -154,7 +154,7 @@ const templates = {
     });
   },
 
-  paymentProofReceived: ({ paper, reference, proofUrl }) => build({
+  paymentProofReceived: ({ paper, reference }) => build({
     subject: `Payment proof received: ${paper.title}`,
     heading: 'An author sent payment proof',
     paragraphs: [`The author of ${esc(paperLabel(paper))} uploaded proof of payment${reference ? ` (transaction ID <strong>${esc(reference)}</strong>)` : ''}.`, 'Open the paper on your dashboard to view the proof, then mark the fee as paid and publish.'],

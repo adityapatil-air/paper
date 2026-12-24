@@ -101,7 +101,7 @@ const ReviewPaper = () => {
     );
   }
 
-  const viewerSupported = paper.pdfUrl && paper.pdfUrl.toLowerCase().endsWith('.pdf');
+  const viewerSupported = /\.pdf(\?|$)/i.test(paper.pdfUrl || '');
   const watermark = user ? `${user.name} · ${user.email}` : 'Confidential review copy';
 
   return (

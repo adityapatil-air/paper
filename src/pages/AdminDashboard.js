@@ -42,7 +42,7 @@ const displayToIsoDate = (value) => {
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().slice(0, 10);
 };
 
-const isPdf = (paper) => /\.pdf$/i.test(String(paper?.pdfUrl || '').trim());
+const isPdf = (paper) => /\.pdf(\?|$)/i.test(String(paper?.pdfUrl || '').trim());
 const issueLabel = (issue) => {
   const when = [issue.month, issue.year].filter(Boolean).join(' ');
   return `Volume ${issue.volume}, Issue ${issue.issue}${when ? ` (${when})` : ''}`;

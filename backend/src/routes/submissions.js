@@ -2,7 +2,7 @@ const express = require('express');
 const { paperCode } = require('../paperCode');
 const { supabase } = require('../supabaseClient');
 const { toJournalDate } = require('../publicationDate');
-const { makeUploader, handleUpload, uploadFile, sendStorageError } = require('../storage');
+const { makeUploader, handleUpload, uploadPrivateFile, signFile, removeFileByUrl, sendStorageError } = require('../storage');
 const { requireAuth } = require('../middleware/auth');
 const {
   later, sendEmail, sendToMany, templates, getAdminRecipients, getUserRecipients, getAssignedReviewerIds, notifyInApp,
@@ -96,11 +96,9 @@ router.post(
         return res.status(400).json({ success: false, error: 'Manuscript file is required.' });
       }
 
-      const pathPrefix = ownerId ? `user-${ownerId}` : 'anonymous';
-
-      const manuscriptUrl = await uploadFile(manuscriptFile, `${pathPrefix}/manuscripts`);
+      const manuscriptUrl = await uploadPrivateFile(manuscriptFile, 'manuscripts', 'manuscript');
       const copyrightUrl = copyrightFile
-        ? await uploadFile(copyrightFile, `${pathPrefix}/copyright`)
+        ? await uploadPrivateFile(copyrightFile, 'copyright', 'copyright-form')
         : null;
 
       const keywordArray = keywords
@@ -167,6 +165,7 @@ router.post(
 
       if (error) {
         console.error('Error inserting paper from submission', error);
+        await Promise.all([manuscriptUrl, copyrightUrl].map(removeFileByUrl));
         return res.status(500).json({ success: false, error: 'Failed to save submission.' });
       }
 
@@ -216,7 +215,7 @@ router.post(
               .eq('id', data.id);
 
             if (copyrightUpdateError) {
-              console.error(`[submissions] Copyright form stored at ${copyrightUrl} but its URL could not be saved on paper ${data.id}` +
+              console.error(`[submissions] Copyright form was stored but its link could not be saved on paper ${data.id}` +
                 ' (apply backend/supabase_schema.sql if papers.copyright_url is missing):', copyrightUpdateError.message || copyrightUpdateError);
             }
           }
@@ -238,6 +237,7 @@ router.post(
         await sendToMany(admins, () => templates.submissionReceivedAdmin({ paper: submitted, authorName: fullName, authorEmail: email }));
       });
 
+      const manuscriptLink = await signFile(manuscriptUrl);
       return res.json({
         success: true,
         paper: {
@@ -250,10 +250,10 @@ router.post(
           submissionDate: data.submission_date,
           publicationDate: toJournalDate(data.publication_date),
           doi: data.doi,
-          pdfUrl: data.pdf_url,
+          pdfUrl: manuscriptLink,
         },
-        manuscriptUrl,
-        copyrightUrl,
+        manuscriptUrl: manuscriptLink,
+        copyrightUrl: await signFile(copyrightUrl),
       });
     } catch (err) {
       if (sendStorageError(res, err)) return;
@@ -306,12 +306,7 @@ router.post(
         return res.status(400).json({ success: false, error: 'Revised manuscript can only be uploaded after a revision request.' });
       }
 
-      const pathPrefix = `user-${req.user.id}`;
-
-      const manuscriptUrl = await uploadFile(
-        manuscriptFile,
-        `${pathPrefix}/revisions`
-      );
+      const manuscriptUrl = await uploadPrivateFile(manuscriptFile, 'manuscripts', 'manuscript');
 
       if (!manuscriptUrl) {
         return res.status(500).json({ success: false, error: 'Failed to upload revised manuscript.' });
@@ -413,7 +408,7 @@ router.post(
         await sendToMany(reviewers, (r) => templates.revisionUploaded({ name: r.name, paper: revised, forReviewer: true }));
       });
 
-      return res.json({ success: true, manuscriptUrl });
+      return res.json({ success: true, manuscriptUrl: await signFile(manuscriptUrl) });
     } catch (err) {
       if (sendStorageError(res, err)) return;
       console.error('Unexpected error in POST /api/submissions/:paperId/revision', err);
@@ -459,7 +454,7 @@ router.post(
         return res.status(409).json({ success: false, error: 'The copyright form is requested only after the paper is accepted.' });
       }
 
-      const copyrightUrl = await uploadFile(req.file, `user-${req.user.id}/copyright`);
+      const copyrightUrl = await uploadPrivateFile(req.file, 'copyright', 'copyright-form');
 
       const { error: updateError } = await supabase
         .from('papers')
@@ -488,7 +483,7 @@ router.post(
         console.error('Unexpected error while creating copyright notifications', notifErr);
       }
 
-      return res.json({ success: true, copyrightUrl });
+      return res.json({ success: true, copyrightUrl: await signFile(copyrightUrl) });
     } catch (err) {
       if (sendStorageError(res, err)) return;
       console.error('Unexpected error in POST /api/submissions/:paperId/copyright', err);

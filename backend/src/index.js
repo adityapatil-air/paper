@@ -4,7 +4,7 @@ const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
 const { supabase } = require('./supabaseClient');
-const { ensureBucket } = require('./storage');
+const { ensureBucket, ensurePrivateBucket } = require('./storage');
 const { describeProvider } = require('./email');
 
 const authRoutes = require('./routes/auth');
@@ -73,6 +73,7 @@ app.use('/api/certificates', certificatesRoutes);
 app.listen(PORT, () => {
   console.log(`Backend API listening on port ${PORT}`);
   console.log(`[email] provider: ${describeProvider()}`);
-  // Create the storage bucket on first run so uploads don't fail against an empty project.
+  // Create the storage buckets on first run so uploads don't fail against an empty project.
   ensureBucket();
+  ensurePrivateBucket();
 });

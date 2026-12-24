@@ -528,6 +528,7 @@ router.get('/:id/papers', async (req, res) => {
     const { data: paperRows, error: paperError } = await supabase
       .from('papers')
       .select('*')
+      .eq('status', 'published')
       .in('id', paperIds);
 
     if (paperError) {

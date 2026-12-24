@@ -3,7 +3,7 @@ const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const { supabase } = require('../supabaseClient');
 const { requireAuth } = require('../middleware/auth');
-const { makeUploader, handleUpload, uploadFile, listFiles, sendStorageError } = require('../storage');
+const { makeUploader, handleUpload, uploadPrivateFile, signFile, listFiles, sendStorageError } = require('../storage');
 const { PAYMENT_ACCOUNT, APC } = require('../config/paymentAccount');
 const { paperCode } = require('../paperCode');
 const { later, sendToMany, templates, getAdminRecipients } = require('../email');
@@ -128,7 +128,7 @@ router.post('/proof/:paperId', requireAuth, handleUpload(proofUpload.single('pro
         if (!paper) return;
 
         const reference = String(req.body?.reference || '').trim().slice(0, REFERENCE_MAX);
-        const proofUrl = await uploadFile(req.file, proofFolder(paper.id));
+        const proofUrl = await uploadPrivateFile(req.file, proofFolder(paper.id), 'proof');
 
         // Let the admins know there is a payment to check (the reference only travels here).
         try {
@@ -149,10 +149,10 @@ router.post('/proof/:paperId', requireAuth, handleUpload(proofUpload.single('pro
 
         later(async () => {
             const admins = await getAdminRecipients();
-            await sendToMany(admins, () => templates.paymentProofReceived({ paper, reference, proofUrl }));
+            await sendToMany(admins, () => templates.paymentProofReceived({ paper, reference }));
         });
 
-        return res.json({ success: true, proofUrl });
+        return res.json({ success: true, proofUrl: await signFile(proofUrl) });
     } catch (err) {
         if (sendStorageError(res, err)) return;
         console.error('Unexpected error in POST /api/payments/proof/:paperId', err);

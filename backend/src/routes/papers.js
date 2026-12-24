@@ -1,7 +1,7 @@
 const express = require('express');
 const { supabase } = require('../supabaseClient');
 const { toJournalDate } = require('../publicationDate');
-const { Readable } = require('stream');
+const { signFile, signFiles, removeFileByUrl } = require('../storage');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { requireAdmin } = require('../middleware/requireAdmin');
 const { paperCode, articlePath } = require('../paperCode');
@@ -26,10 +26,12 @@ router.delete('/:id', requireAdmin, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid paper id.' });
     }
 
-    const { error } = await supabase
+    const { data: deleted, error } = await supabase
       .from('papers')
       .delete()
-      .eq('id', id);
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
 
     if (error) {
       console.error('Error deleting paper', error, {
@@ -41,6 +43,13 @@ router.delete('/:id', requireAdmin, async (req, res) => {
       return res.status(500).json({ success: false, error: 'Failed to delete paper.' });
     }
 
+    // Remove its files too, so old links stop working. A PDF another paper still uses is kept.
+    if (deleted?.pdf_url) {
+      const { data: shared, error: sharedError } = await supabase.from('papers').select('id').eq('pdf_url', deleted.pdf_url);
+      if (!sharedError && !(shared || []).length) await removeFileByUrl(deleted.pdf_url);
+    }
+    if (deleted?.copyright_url) await removeFileByUrl(deleted.copyright_url);
+
     return res.json({ success: true });
   } catch (err) {
     console.error('Unexpected error in DELETE /api/papers/:id', err);
@@ -48,10 +57,16 @@ router.delete('/:id', requireAdmin, async (req, res) => {
   }
 });
 
-const mapPaperRow = (row, assignmentsByPaperId, issueByPaperId = {}) => {
+// Everyone gets the bibliographic fields. The rest depends on who is asking (user is null for
+// guests): fee, payment and copyright form go to the admin and the paper's author; reviewers'
+// ids go to the admin only, and a reviewer sees just their own assignment.
+const mapPaperRow = (row, assignmentsByPaperId, issueByPaperId = {}, user = null) => {
   const assignedReviewers = assignmentsByPaperId[row.id] || [];
   const code = paperCode(row);
   const issue = issueByPaperId[row.id] || null;
+  const isAdmin = user?.role === 'admin';
+  const isOwner = Boolean(user) && row.main_author_id === user.id;
+  const isAssigned = Boolean(user) && assignedReviewers.includes(user.id);
 
   return {
     id: row.id,
@@ -64,18 +79,31 @@ const mapPaperRow = (row, assignmentsByPaperId, issueByPaperId = {}) => {
     publicationDate: toJournalDate(row.publication_date),
     doi: row.doi,
     pdfUrl: row.pdf_url,
-    copyrightUrl: row.copyright_url || null,
     category: row.category,
     wordCount: row.word_count,
     citationCount: row.citation_count,
-    submissionFee: row.submission_fee,
-    paymentStatus: row.payment_status,
-    assignedReviewers,
-    reviewDeadline: row.review_deadline,
     paperCode: code,
     issue,
     articlePath: articlePath(code, issue),
+    ...((isAdmin || isOwner) && {
+      copyrightUrl: row.copyright_url || null,
+      submissionFee: row.submission_fee,
+      paymentStatus: row.payment_status,
+    }),
+    ...((isAdmin || isOwner || isAssigned) && { reviewDeadline: row.review_deadline }),
+    ...(isAdmin && { assignedReviewers }),
+    ...(!isAdmin && isAssigned && { assignedReviewers: [user.id] }),
   };
+};
+
+// Replaces stored file references with links the browser can open.
+const withFileLinks = async (papers) => {
+  const urls = await signFiles(papers.flatMap((p) => [p.pdfUrl, p.copyrightUrl]));
+  return papers.map((p, i) => ({
+    ...p,
+    pdfUrl: urls[i * 2],
+    ...('copyrightUrl' in p && { copyrightUrl: urls[i * 2 + 1] }),
+  }));
 };
 
 // Issue (volume/number) each paper belongs to. Special issues have issue number 0.
@@ -168,9 +196,9 @@ router.get('/', requireAuth, async (req, res) => {
     }
 
     const issueByPaperId = await loadIssueByPaper();
-    const papers = (paperRows || []).map((row) => hideAuthorsFromReviewer(mapPaperRow(row, assignmentsByPaperId, issueByPaperId), req.user));
+    const papers = (paperRows || []).map((row) => hideAuthorsFromReviewer(mapPaperRow(row, assignmentsByPaperId, issueByPaperId, req.user), req.user));
 
-    return res.json({ success: true, papers });
+    return res.json({ success: true, papers: await withFileLinks(papers) });
   } catch (err) {
     console.error('Unexpected error in GET /api/papers', err);
     return res.status(500).json({ success: false, error: 'Failed to fetch papers.' });
@@ -198,11 +226,10 @@ router.get('/published', async (req, res) => {
       return res.status(500).json({ success: false, error: 'Failed to fetch published papers.' });
     }
 
-    const assignmentsByPaperId = await loadAssignmentsByPaper();
     const issueByPaperId = await loadIssueByPaper();
-    const papers = (paperRows || []).map((row) => mapPaperRow(row, assignmentsByPaperId, issueByPaperId));
+    const papers = (paperRows || []).map((row) => mapPaperRow(row, {}, issueByPaperId));
 
-    return res.json({ success: true, papers });
+    return res.json({ success: true, papers: await withFileLinks(papers) });
   } catch (err) {
     console.error('Unexpected error in GET /api/papers/published', err);
     return res.status(500).json({ success: false, error: 'Failed to fetch published papers.' });
@@ -240,7 +267,7 @@ router.get('/:id/download', optionalAuth, async (req, res) => {
       return res.status(404).json({ success: false, error: 'Paper not found.' });
     }
 
-    const pdfUrl = row.pdf_url;
+    const pdfUrl = await signFile(row.pdf_url);
     if (!pdfUrl) {
       return res.status(404).json({ success: false, error: 'Paper PDF is not available.' });
     }
@@ -260,7 +287,7 @@ router.get('/:id/download', optionalAuth, async (req, res) => {
       const urlObj = new URL(cleanedPdfUrl);
       validatedUrl = urlObj.toString();
     } catch (_e) {
-      console.error('Invalid pdf_url stored for paper', { id: row.id, pdf_url: pdfUrl });
+      console.error('Invalid pdf_url stored for paper', { id: row.id });
       return res.status(404).json({ success: false, error: 'Paper PDF URL is invalid or not found.' });
     }
 
@@ -304,9 +331,9 @@ router.get('/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ success: false, error: 'Paper not found.' });
     }
 
-    const paper = hideAuthorsFromReviewer(mapPaperRow(row, assignmentsByPaperId, await loadIssueByPaper()), req.user);
+    const paper = hideAuthorsFromReviewer(mapPaperRow(row, assignmentsByPaperId, await loadIssueByPaper(), req.user), req.user);
 
-    return res.json({ success: true, paper });
+    return res.json({ success: true, paper: (await withFileLinks([paper]))[0] });
   } catch (err) {
     console.error('Unexpected error in GET /api/papers/:id', err);
     return res.status(500).json({ success: false, error: 'Failed to fetch paper.' });
@@ -368,7 +395,7 @@ router.post('/', requireAuth, async (req, res) => {
     }
 
     const assignmentsByPaperId = {};
-    const paper = mapPaperRow(data, assignmentsByPaperId);
+    const paper = mapPaperRow(data, assignmentsByPaperId, {}, req.user);
 
     return res.json({ success: true, paper });
   } catch (err) {

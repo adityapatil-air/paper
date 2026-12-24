@@ -1,4 +1,5 @@
 const path = require('path');
+const crypto = require('crypto');
 const multer = require('multer');
 const { supabase } = require('./supabaseClient');
 
@@ -26,6 +27,15 @@ const BUCKET_MIME_TYPES = Array.from(new Set([
 ]));
 
 const getBucketName = () => process.env.SUPABASE_STORAGE_BUCKET || 'manuscripts';
+
+// Unpublished manuscripts, copyright forms and payment proofs live in a private bucket. The
+// database stores them as "private:<path>"; signFile(s) turns that into a link that expires.
+// Plain URLs are files in the public bucket (published papers, covers, photos).
+const getPrivateBucketName = () => process.env.SUPABASE_PRIVATE_BUCKET || 'manuscripts-private';
+const PRIVATE_PREFIX = 'private:';
+const SIGNED_URL_SECONDS = 6 * 60 * 60;
+const isPrivateRef = (ref) => String(ref || '').startsWith(PRIVATE_PREFIX);
+const privatePath = (ref) => String(ref).slice(PRIVATE_PREFIX.length);
 
 // Errors carry a status and a short client-safe message; the real cause is logged.
 class StorageError extends Error {
@@ -83,6 +93,36 @@ const ensureBucket = async () => {
   }
 };
 
+let privateBucketReady = false;
+
+const ensurePrivateBucket = async () => {
+  if (privateBucketReady) return true;
+  if (!supabase) return false;
+  const bucket = getPrivateBucketName();
+  try {
+    let { data: existing } = await supabase.storage.getBucket(bucket);
+    if (!existing) {
+      const { error } = await supabase.storage.createBucket(bucket, {
+        public: false,
+        fileSizeLimit: MAX_FILE_BYTES,
+        allowedMimeTypes: BUCKET_MIME_TYPES,
+      });
+      if (error && !/already exists/i.test(error.message || '')) throw error;
+      ({ data: existing } = await supabase.storage.getBucket(bucket));
+    }
+    // Never put private files in a bucket the public can read.
+    if (!existing || existing.public) {
+      console.error(`[storage] Bucket "${bucket}" is missing or public; private uploads are refused.`);
+      return false;
+    }
+    privateBucketReady = true;
+    return true;
+  } catch (err) {
+    console.error(`[storage] Private bucket check failed for "${bucket}":`, err?.message || err);
+    return false;
+  }
+};
+
 // "My Paper (final) v2.PDF" -> "My-Paper-final-v2.pdf"
 const sanitizeFilename = (originalName) => {
   const ext = path.extname(String(originalName || '')).toLowerCase().replace(/[^.a-z0-9]/g, '');
@@ -113,17 +153,68 @@ const SIGNATURES = {
 const contentMismatch = (ext) =>
   new StorageError('FILE_CONTENT_MISMATCH', `This file is not a valid .${ext} file. Please upload the original document.`, 415);
 
+// Checks a multer file's contents and returns its extension and content type.
+const verifiedType = (file) => {
+  const ext = extensionOf(file.originalname);
+  const check = SIGNATURES[ext];
+  if (!check || !file.buffer || !check(file.buffer)) throw contentMismatch(ext || 'unknown');
+  // Store the content type for the verified extension, not the one the browser claimed.
+  return { ext, contentType: (DOCUMENT_TYPES[ext] || IMAGE_TYPES[ext])[0] };
+};
+
+// Uploads a multer memory file to the private bucket and returns its "private:" reference.
+// The path carries no account number or original file name, because reviewers see the link and
+// review is double-blind. A journal paper ID in the file name is kept: paperCode() reads it.
+const uploadPrivateFile = async (file, folder, name = 'file') => {
+  if (!file) return null;
+  const { ext, contentType } = verifiedType(file);
+  if (!(await ensurePrivateBucket())) throw storageUnavailable(new Error('Private bucket unavailable'));
+  const code = name === 'manuscript' && String(file.originalname).match(/IJEPA-\d{4}-\d{3,}/i);
+  const filePath = `${folder}/${crypto.randomUUID()}-${code ? code[0].toUpperCase() : name}.${ext}`;
+  const { error } = await supabase.storage.from(getPrivateBucketName()).upload(filePath, file.buffer, { contentType, upsert: false });
+  if (error) {
+    console.error(`[storage] Private upload failed (${contentType}, ${file.size} bytes): ${error.message || error}`);
+    if (/maximum allowed size|too large|payload/i.test(error.message || '')) throw fileTooLarge();
+    throw storageUnavailable(error);
+  }
+  return `${PRIVATE_PREFIX}${filePath}`;
+};
+
+// Turns stored references into links a browser can open, in one request. Private files get a
+// link that expires; public URLs and empty values are returned unchanged. A private file that
+// can't be signed becomes null, so its internal path is never sent out.
+const signFiles = async (refs) => {
+  const paths = [...new Set(refs.filter(isPrivateRef).map(privatePath))];
+  const signed = new Map();
+  if (paths.length) {
+    const { data, error } = await supabase.storage.from(getPrivateBucketName()).createSignedUrls(paths, SIGNED_URL_SECONDS);
+    if (error) console.error('[storage] Could not create file links:', error.message || error);
+    for (const row of data || []) if (row.signedUrl && !row.error) signed.set(row.path, row.signedUrl);
+  }
+  return refs.map((ref) => (isPrivateRef(ref) ? signed.get(privatePath(ref)) || null : ref || null));
+};
+const signFile = async (ref) => (await signFiles([ref]))[0];
+
+// Copies a private manuscript into the public bucket when its paper is published and returns
+// the public URL. A file that is already public is returned as it is.
+const publishFile = async (ref, code) => {
+  if (!isPrivateRef(ref)) return ref;
+  const { data, error } = await supabase.storage.from(getPrivateBucketName()).download(privatePath(ref));
+  if (error || !data) throw storageUnavailable(error || new Error('Private file missing'));
+  return uploadFile({
+    originalname: `${code}.${extensionOf(privatePath(ref))}`,
+    buffer: Buffer.from(await data.arrayBuffer()),
+    size: data.size,
+  }, 'published');
+};
+
 // Uploads a multer memory file and returns its public URL. Throws StorageError.
 // If the bucket is missing at upload time (e.g. it was deleted, or a getBucket
 // call gave a false positive), it recreates the bucket and retries once.
 const uploadFile = async (file, pathPrefix = '', allowRetry = true) => {
   if (!file) return null;
 
-  const ext = extensionOf(file.originalname);
-  const check = SIGNATURES[ext];
-  if (!check || !file.buffer || !check(file.buffer)) throw contentMismatch(ext || 'unknown');
-  // Store the content type for the verified extension, not the one the browser claimed.
-  const contentType = (DOCUMENT_TYPES[ext] || IMAGE_TYPES[ext])[0];
+  const { contentType } = verifiedType(file);
 
   if (!supabase) throw storageUnavailable(new Error('Supabase client not configured'));
   if (!(await ensureBucket())) throw storageUnavailable(new Error('Bucket unavailable'));
@@ -157,6 +248,11 @@ const uploadFile = async (file, pathPrefix = '', allowRetry = true) => {
 // Best-effort removal of an object we uploaded, given its public URL (used to roll back failed writes).
 const removeFileByUrl = async (publicUrl) => {
   if (!publicUrl || !supabase) return;
+  if (isPrivateRef(publicUrl)) {
+    const { error } = await supabase.storage.from(getPrivateBucketName()).remove([privatePath(publicUrl)]);
+    if (error) console.warn(`[storage] Could not remove a private file: ${error.message || error}`);
+    return;
+  }
   const bucket = getBucketName();
   const marker = `/object/public/${bucket}/`;
   const idx = String(publicUrl).indexOf(marker);
@@ -206,20 +302,23 @@ const sendStorageError = (res, err) => {
   return true;
 };
 
-// Files directly inside a folder, newest first, as { name, url, uploadedAt }.
+// Files directly inside a folder, newest first, as { name, url, uploadedAt }. Reads the private
+// bucket, plus the public one for files sent before private storage existed.
 const listFiles = async (folder) => {
   if (!supabase) return [];
-  const bucket = getBucketName();
   const prefix = String(folder).replace(/^\/+|\/+$/g, '');
-  const { data, error } = await supabase.storage.from(bucket).list(prefix, { limit: 50, sortBy: { column: 'created_at', order: 'desc' } });
-  if (error) throw storageUnavailable(error);
-  return (data || [])
-    .filter((f) => f && f.id)
-    .map((f) => ({
-      name: f.name,
-      url: supabase.storage.from(bucket).getPublicUrl(`${prefix}/${f.name}`).data.publicUrl,
-      uploadedAt: f.created_at || null,
-    }));
+  const options = { limit: 50, sortBy: { column: 'created_at', order: 'desc' } };
+  const read = async (bucket, toRef) => {
+    const { data, error } = await supabase.storage.from(bucket).list(prefix, options);
+    if (error) throw storageUnavailable(error);
+    return (data || []).filter((f) => f && f.id).map((f) => ({ name: f.name, ref: toRef(`${prefix}/${f.name}`), uploadedAt: f.created_at || null }));
+  };
+  const files = [
+    ...(await ensurePrivateBucket() ? await read(getPrivateBucketName(), (p) => `${PRIVATE_PREFIX}${p}`) : []),
+    ...await read(getBucketName(), (p) => supabase.storage.from(getBucketName()).getPublicUrl(p).data.publicUrl),
+  ].sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt)));
+  const urls = await signFiles(files.map((f) => f.ref));
+  return files.map(({ name, uploadedAt }, i) => ({ name, url: urls[i], uploadedAt }));
 };
 
 module.exports = {
@@ -227,9 +326,17 @@ module.exports = {
   listFiles,
   StorageError,
   ensureBucket,
+  ensurePrivateBucket,
   getBucketName,
   sanitizeFilename,
   uploadFile,
+  uploadPrivateFile,
+  publishFile,
+  signFile,
+  signFiles,
+  isPrivateRef,
+  getPrivateBucketName,
+  PRIVATE_PREFIX,
   removeFileByUrl,
   makeUploader,
   handleUpload,

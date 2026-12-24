@@ -1,6 +1,6 @@
 const express = require('express');
 const { supabase } = require('../supabaseClient');
-const { makeUploader, handleUpload, uploadFile, removeFileByUrl, sendStorageError } = require('../storage');
+const { makeUploader, handleUpload, uploadFile, uploadPrivateFile, publishFile, signFile, removeFileByUrl, sendStorageError } = require('../storage');
 const { requireAdmin } = require('../middleware/requireAdmin');
 const {
   later, sendEmail, sendToMany, templates, getUserRecipient, getUserRecipients, getPaperReviewerIds, getPaperAuthorRecipient, notifyInApp,
@@ -60,7 +60,7 @@ router.post(
       // Ensure paper exists
       const { data: paper, error: paperError } = await supabase
         .from('papers')
-        .select('id, main_author_id')
+        .select('id, status')
         .eq('id', paperId)
         .single();
 
@@ -73,17 +73,18 @@ router.post(
         return res.status(404).json({ success: false, error: 'Paper not found.' });
       }
 
-      const pathPrefix = paper.main_author_id ? `user-${paper.main_author_id}` : `paper-${paperId}`;
-
       let manuscriptUrl = null;
       let copyrightUrl = null;
 
       if (manuscriptFile) {
-        manuscriptUrl = await uploadFile(manuscriptFile, `${pathPrefix}/manuscripts`);
+        // A published paper's file is public; anything earlier stays private until it is published.
+        manuscriptUrl = paper.status === 'published'
+          ? await uploadFile(manuscriptFile, 'published')
+          : await uploadPrivateFile(manuscriptFile, 'manuscripts', 'manuscript');
       }
 
       if (copyrightFile) {
-        copyrightUrl = await uploadFile(copyrightFile, `${pathPrefix}/copyright`);
+        copyrightUrl = await uploadPrivateFile(copyrightFile, 'copyright', 'copyright-form');
       }
 
       const updatePayload = {};
@@ -110,7 +111,7 @@ router.post(
         return res.status(500).json({ success: false, error: 'Failed to update paper files.' });
       }
 
-      return res.json({ success: true, manuscriptUrl, copyrightUrl });
+      return res.json({ success: true, manuscriptUrl: await signFile(manuscriptUrl), copyrightUrl: await signFile(copyrightUrl) });
     } catch (err) {
       if (sendStorageError(res, err)) return;
       console.error('Unexpected error in POST /api/admin/papers/:paperId/files', err);
@@ -505,12 +506,17 @@ router.post('/publish-paper', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Enter a DOI in the form 10.xxxx/suffix, or leave it empty.' });
     }
 
+    // The PDF becomes public only now; until this point it could be opened only by expiring link.
+    const publicPdfUrl = await publishFile(paper.pdf_url, paperCode(paper));
+    const madePublic = publicPdfUrl !== paper.pdf_url;
+
     const now = new Date();
     const update = {
       status: 'published',
       publication_date: toJournalDate(now.toISOString().split('T')[0]),
     };
     if (doi) update.doi = doi;
+    if (madePublic) update.pdf_url = publicPdfUrl;
 
     const { error } = await supabase
       .from('papers')
@@ -519,6 +525,7 @@ router.post('/publish-paper', async (req, res) => {
 
     if (error) {
       console.error('Error publishing paper', error);
+      if (madePublic) await removeFileByUrl(publicPdfUrl);
       return res.status(500).json({ success: false, error: 'Failed to publish paper.' });
     }
 
@@ -532,12 +539,15 @@ router.post('/publish-paper', async (req, res) => {
         console.error('Error adding the published paper to its issue', linkError);
         // Undo the publication, so the admin can simply try again.
         const { error: undoError } = await supabase.from('papers')
-          .update({ status: paper.status, publication_date: paper.publication_date })
+          .update({ status: paper.status, publication_date: paper.publication_date, pdf_url: paper.pdf_url })
           .eq('id', paper.id);
         if (undoError) console.error('Error undoing publication', undoError);
+        else if (madePublic) await removeFileByUrl(publicPdfUrl);
         return res.status(500).json({ success: false, error: 'The paper could not be added to that issue, so it was not published. Please try again.' });
       }
     }
+
+    if (madePublic) await removeFileByUrl(paper.pdf_url);
 
     // Notify the main author about publication
     if (paper.main_author_id) {
@@ -570,6 +580,7 @@ router.post('/publish-paper', async (req, res) => {
 
     return res.json({ success: true });
   } catch (err) {
+    if (sendStorageError(res, err)) return;
     console.error('Unexpected error in POST /api/admin/publish-paper', err);
     return res.status(500).json({ success: false, error: 'Failed to publish paper.' });
   }

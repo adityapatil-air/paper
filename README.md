@@ -162,7 +162,7 @@ cd backend && npm install && cd ..
 
 In the Supabase dashboard, open **SQL Editor**, paste the contents of [`backend/supabase_schema.sql`](backend/supabase_schema.sql) and run it. It creates every table and enum and enables Row Level Security. It is the single source of truth for the schema.
 
-The storage bucket (`manuscripts`) is created automatically the first time the API starts.
+The storage buckets (`manuscripts` and the private `manuscripts-private`) are created automatically the first time the API starts.
 
 ### 3. Configure environment variables
 
@@ -226,7 +226,8 @@ Register at `/register`. New accounts are always **authors**. Then, in Supabase 
 | `PORT` | – | `4000` | API port (set automatically on Render) |
 | `FRONTEND_ORIGIN` | – | `http://localhost:3000` | The deployed site's origin |
 | `TRUST_PROXY` | – | `false` | Set `true` behind Nginx or Render so rate limits see real client IPs |
-| `SUPABASE_STORAGE_BUCKET` | – | `manuscripts` | Storage bucket for all uploads |
+| `SUPABASE_STORAGE_BUCKET` | – | `manuscripts` | Public bucket: published PDFs, issue files, covers, photos |
+| `SUPABASE_PRIVATE_BUCKET` | – | `manuscripts-private` | Private bucket: unpublished manuscripts, copyright forms, payment proofs |
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | – | – | Enables optional online checkout; manual payment works without them |
 | `RAZORPAY_WEBHOOK_SECRET` | – | – | Optional Razorpay webhook verification |
 | `APC_INR` / `APC_USD` | – | `1500` / `50` | Article processing charge amounts |
@@ -329,17 +330,23 @@ Errors use a consistent shape: `{ "success": false, "error": "Human-readable mes
 - `paper_status`: `submitted → under_review → revisions_requested → accepted → published`, or `rejected`.
 - `payment_status`: `pending`, `paid`.
 
-**Storage layout** (bucket `manuscripts`):
+**Storage layout:**
 
 ```text
-user-<id>/manuscripts/    initial submissions
-user-<id>/revisions/      revised manuscripts
-user-<id>/copyright/      signed copyright forms
-payment-proofs/paper-<id>/  APC payment screenshots / receipts
-issues/…                  issue PDFs and cover images
-papers/vol1-issue<n>/     imported back-catalogue PDFs
-editorial-board/          member profile photos
+manuscripts (public)
+  published/                published PDFs, copied here when a paper is published
+  issues/…                  issue PDFs and cover images
+  special-issues/…          special issue PDFs
+  papers/vol1-issue<n>/     imported back-catalogue PDFs
+  editorial-board/          member profile photos
+
+manuscripts-private (opened only through links that expire after 6 hours)
+  manuscripts/              submissions and revisions
+  copyright/                signed copyright forms
+  payment-proofs/paper-<id>/  APC payment screenshots / receipts
 ```
+
+The database stores private files as `private:<path>`; the API turns them into signed links for people allowed to see them. `backend/scripts/make_files_private.js` moves files uploaded before the private bucket existed.
 
 ## Security
 
@@ -353,8 +360,7 @@ editorial-board/          member profile photos
 - **Uploads are validated.** Each file field has an allowed-types list, there's a 20 MB limit, and the API checks the file's actual contents (magic bytes), not just its extension.
 - **Payments:** amounts are always computed on the server. Razorpay signatures are verified with a constant-time comparison.
 - **Secrets never go in git.** All `.env*` files are git-ignored except the `.env.example` templates.
-
-> **Known limitation:** the storage bucket is public, so anyone who has a file's direct URL can open it. Moving unpublished files to a private bucket with signed URLs is on the roadmap. See `AUDIT_V3.md`.
+- **Unpublished files are private.** Manuscripts, copyright forms and payment proofs open only through signed links that expire. Fee, payment and copyright details go only to the admin and the paper's author; reviewer ids go only to the admin.
 
 ## Deployment
 
