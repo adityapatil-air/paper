@@ -173,6 +173,16 @@ export const AuthProvider = ({ children }) => {
     return { success: false, error: response.error, code: response.code };
   };
 
+  // Forgotten password: step 1 emails a code, step 2 saves the new password and signs in.
+  const startPasswordReset = (email) => mockAPI.forgotPassword(email);
+
+  const completePasswordReset = async (resetToken, code, password) => {
+    const response = await mockAPI.resetPassword(resetToken, code, password);
+    if (!response.success) return { success: false, error: response.error };
+    storeSession(response.user, response.token);
+    return { success: true, user: response.user };
+  };
+
   const logout = () => {
     clearSession();
     if (isSupabaseConfigured) {
@@ -200,6 +210,8 @@ export const AuthProvider = ({ children }) => {
     loginWithGoogle,
     startRegistration,
     completeRegistration,
+    startPasswordReset,
+    completePasswordReset,
     logout,
     loading
   };

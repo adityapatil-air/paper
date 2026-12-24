@@ -85,6 +85,22 @@ const templates = {
     footnote: 'The code expires in 15 minutes. If you didn’t try to create an account, you can ignore this email.',
   }),
 
+  passwordResetCode: ({ name, code }) => build({
+    subject: `${code} is your IJEPA password reset code`,
+    heading: 'Reset your password',
+    paragraphs: [`Hi ${esc(firstName(name))},`, 'Enter this code on the password reset page to choose a new password:'],
+    box: `<span style="font:700 30px/1.2 'Courier New',monospace;letter-spacing:8px;color:#062f50">${esc(code)}</span>`,
+    boxText: `Your code: ${code}`,
+    footnote: 'The code expires in 15 minutes. If you didn’t ask to reset your password, ignore this email and don’t share the code. Your password stays the same.',
+  }),
+
+  passwordChanged: ({ name }) => build({
+    subject: 'Your IJEPA password was changed',
+    heading: 'Your password was changed',
+    paragraphs: [`Hi ${esc(firstName(name))},`, 'The password for your IJEPA account was just changed.', 'If this wasn’t you, reset your password now and email info@buildsofttech.in.'],
+    cta: { label: 'Reset your password', url: link('/forgot-password') },
+  }),
+
   submissionReceivedAuthor: ({ name, paper }) => build({
     subject: `Submission received: ${paper.title}`,
     heading: 'We received your manuscript',

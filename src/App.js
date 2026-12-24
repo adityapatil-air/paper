@@ -15,6 +15,7 @@ import SmoothScroll from './components/motion/SmoothScroll';
 import Landing from './pages/Landing';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import ForgotPassword from './pages/ForgotPassword';
 import AuthorGuidelines from './pages/AuthorGuidelines';
 import CallForPapers from './pages/CallForPapers';
 import Indexing from './pages/Indexing';
@@ -56,6 +57,7 @@ function App() {
               <Route path="/" element={<Landing />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/papers" element={<BrowsePapers />} />
               <Route path="/author-guidelines" element={<AuthorGuidelines />} />
               <Route path="/indexing" element={<Indexing />} />

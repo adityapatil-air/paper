@@ -102,6 +102,44 @@ export const mockAPI = {
     }
   },
 
+  // Forgotten password, step 1: emails a code if the account exists.
+  forgotPassword: async (email) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/auth/password/forgot`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email })
+      });
+      const data = await readJson(response);
+      if (!response.ok || !data.success) {
+        return { success: false, error: data.error || 'We couldn’t start the reset. Please try again.' };
+      }
+      return { success: true, resetToken: data.resetToken };
+    } catch (error) {
+      console.error('forgotPassword error', error);
+      return { success: false, error: 'We couldn’t start the reset. Check your connection and try again.' };
+    }
+  },
+
+  // Step 2: the code and a new password; signs in.
+  resetPassword: async (resetToken, code, password) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/auth/password/reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resetToken, code, password })
+      });
+      const data = await readJson(response);
+      if (!response.ok || !data.success || !data.user) {
+        return { success: false, error: data.error || 'We couldn’t save the new password. Please try again.' };
+      }
+      return { success: true, user: data.user, token: data.token || null };
+    } catch (error) {
+      console.error('resetPassword error', error);
+      return { success: false, error: 'We couldn’t save the new password. Check your connection and try again.' };
+    }
+  },
+
   // Exchanges a Google (Supabase) session for an IJEPA account and session.
   googleExchange: async (accessToken) => {
     try {

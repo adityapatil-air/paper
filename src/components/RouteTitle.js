@@ -6,6 +6,7 @@ const SITE_TITLE = 'IJEPA — International Journal of Engineering Practices and
 const TITLES = {
   '/login': 'Sign in',
   '/register': 'Create an account',
+  '/forgot-password': 'Reset your password',
   '/papers': 'Browse papers',
   '/author-guidelines': 'Author guidelines',
   '/indexing': 'Indexing & abstracting',

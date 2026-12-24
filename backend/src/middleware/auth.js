@@ -7,6 +7,13 @@ const readToken = (req) => {
   return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
 };
 
+// Sign-up and password-reset tokens are signed with the same secret but are not sessions.
+const readSession = (token) => {
+  const payload = jwt.verify(token, JWT_SECRET);
+  if (payload.purpose || !payload.id) throw new Error('Not a session token');
+  return payload;
+};
+
 const expired = (res) => res.status(401).json({
   success: false,
   error: 'Your session has expired. Please sign in again.',
@@ -20,7 +27,7 @@ const requireAuth = (req, res, next) => {
     return res.status(401).json({ success: false, error: 'Please sign in to continue.', code: 'AUTH_REQUIRED' });
   }
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
+    req.user = readSession(token);
     return next();
   } catch (err) {
     return expired(res);
@@ -34,7 +41,7 @@ const optionalAuth = (req, res, next) => {
   req.user = null;
   if (!token) return next();
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
+    req.user = readSession(token);
     return next();
   } catch (err) {
     return expired(res);

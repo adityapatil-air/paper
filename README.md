@@ -289,6 +289,7 @@ All endpoints are prefixed with `/api`. Authenticated calls send `Authorization:
 |---|---|---|
 | Health | `GET /health` | Public |
 | Auth | `POST /auth/register`, `POST /auth/login` (rate-limited) | Public |
+| | `POST /auth/password/forgot`, `POST /auth/password/reset` (emailed code, rate-limited) | Public |
 | Papers | `GET /papers/published`, `GET /papers/:id`, `GET /papers/:id/download` | Public for published papers; otherwise author, assigned reviewer or admin |
 | | `GET /papers` | Auth (scoped to the user's role) |
 | | `POST /papers`, `DELETE /papers/:id` | Auth / Admin |

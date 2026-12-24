@@ -6,7 +6,7 @@ const { supabase } = require('../supabaseClient');
 const { JWT_SECRET } = require('../jwtSecret');
 const { rateLimit } = require('../middleware/rateLimit');
 const { normalizeEmail, isValidEmail, resolveRoleForEmail, findUserByEmail } = require('../reviewerInvites');
-const { sendEmail, templates } = require('../email');
+const { sendEmail, templates, later } = require('../email');
 
 const router = express.Router();
 
@@ -29,6 +29,23 @@ const registerPerEmail = rateLimit({ windowMs: ONE_HOUR, max: 5, key: (req) => `
 const verifyPerIp = rateLimit({ windowMs: FIFTEEN_MINUTES, max: 10, key: (req) => `verify|${req.ip}`, message: 'Too many incorrect codes. Please wait 15 minutes and request a new code.' });
 const googlePerIp = rateLimit({ windowMs: FIFTEEN_MINUTES, max: 30, key: (req) => `google|${req.ip}`, message: TOO_MANY_LOGINS });
 
+const resetPerIp = rateLimit({ windowMs: ONE_HOUR, max: 10, key: (req) => `reset|${req.ip}`, message: 'Too many reset requests from this network. Please try again in an hour.' });
+const resetPerEmail = rateLimit({ windowMs: ONE_HOUR, max: 5, key: (req) => `reset|${emailKey(req)}`, message: 'Too many codes were requested for this email. Please try again in an hour.' });
+// Reset codes: 10 tries per network and per account every 15 minutes, whichever comes first.
+const resetVerifyPerIp = rateLimit({ windowMs: FIFTEEN_MINUTES, max: 10, key: (req) => `reset-verify|${req.ip}`, message: 'Too many incorrect codes. Please wait 15 minutes and request a new code.' });
+const resetVerifyPerEmail = rateLimit({
+  windowMs: FIFTEEN_MINUTES,
+  max: 10,
+  key: (req) => {
+    try {
+      return `reset-verify|${jwt.verify(String(req.body?.resetToken || ''), JWT_SECRET).email}`;
+    } catch (e) {
+      return `reset-invalid|${req.ip}`;
+    }
+  },
+  message: 'Too many incorrect codes. Please wait 15 minutes and request a new code.',
+});
+
 const buildPublicUser = (row) => {
   if (!row) return null;
   const { password_hash, ...rest } = row;
@@ -45,6 +62,10 @@ const sameHash = (a, b) => {
   const y = Buffer.from(String(b), 'utf8');
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
+
+// Fingerprint of the current password. A reset token carries it, so the token stops working as
+// soon as the password changes: every code can be used once.
+const passwordMark = (row) => crypto.createHmac('sha256', JWT_SECRET).update(`password:${row.id}:${row.password_hash || ''}`).digest('hex');
 
 const ensureSupabase = (res) => {
   if (!supabase) {
@@ -187,6 +208,81 @@ router.post('/login', loginPerIp, loginPerAccount, async (req, res) => {
   } catch (err) {
     console.error('Unexpected error in /api/auth/login', err);
     return res.status(500).json({ success: false, error: 'Login failed. Please try again.' });
+  }
+});
+
+// POST /api/auth/password/forgot  { email }
+// Emails a 6-digit reset code. The answer is the same whether or not the account exists, and the
+// email is sent in the background, so this can't be used to find out who has an account.
+router.post('/password/forgot', resetPerIp, resetPerEmail, async (req, res) => {
+  try {
+    if (!ensureSupabase(res)) return;
+    const email = normalizeEmail(req.body?.email);
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid email address, like name@university.edu.' });
+    }
+
+    const user = await findUserByEmail(email, 'id, name, email, password_hash');
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const random = () => crypto.randomBytes(32).toString('hex');
+    const resetToken = jwt.sign({
+      purpose: 'reset',
+      email,
+      codeHash: user ? codeHash(`reset:${email}`, code) : random(),
+      mark: user ? passwordMark(user) : random(),
+    }, JWT_SECRET, { expiresIn: VERIFY_TTL });
+
+    if (user) {
+      later(async () => {
+        const sent = await sendEmail({ to: { email: user.email, name: user.name }, ...templates.passwordResetCode({ name: user.name, code }) });
+        if (!sent) console.error('Password reset email could not be sent');
+      });
+    }
+    return res.json({ success: true, resetToken });
+  } catch (err) {
+    console.error('Unexpected error in /api/auth/password/forgot', err);
+    return res.status(500).json({ success: false, error: 'We couldn’t start the reset. Please try again.' });
+  }
+});
+
+// POST /api/auth/password/reset  { resetToken, code, password }  -> saves the password and signs in.
+router.post('/password/reset', resetVerifyPerIp, resetVerifyPerEmail, async (req, res) => {
+  try {
+    if (!ensureSupabase(res)) return;
+    const code = String(req.body?.code || '').replace(/\s+/g, '');
+    const password = String(req.body?.password || '');
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ success: false, error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.` });
+    }
+    let pending;
+    try {
+      pending = jwt.verify(String(req.body?.resetToken || ''), JWT_SECRET);
+    } catch (e) {
+      return res.status(400).json({ success: false, error: 'This code has expired. Request a new one.', code: 'CODE_EXPIRED' });
+    }
+    if (pending?.purpose !== 'reset' || !pending.email) {
+      return res.status(400).json({ success: false, error: 'Invalid reset request.' });
+    }
+    if (!/^\d{6}$/.test(code) || !sameHash(codeHash(`reset:${pending.email}`, code), pending.codeHash)) {
+      return res.status(400).json({ success: false, error: 'That code isn’t right. Check the email and try again.', code: 'CODE_INVALID' });
+    }
+    const row = await findUserByEmail(pending.email);
+    if (!row || !sameHash(passwordMark(row), pending.mark)) {
+      return res.status(400).json({ success: false, error: 'This code was already used. Request a new one.', code: 'CODE_EXPIRED' });
+    }
+
+    const { error } = await supabase.from('users').update({ password_hash: await bcrypt.hash(password, 10) }).eq('id', row.id);
+    if (error) {
+      console.error('Error saving new password', error);
+      return res.status(500).json({ success: false, error: 'We couldn’t save the new password. Please try again.' });
+    }
+
+    later(() => sendEmail({ to: { email: row.email, name: row.name }, ...templates.passwordChanged({ name: row.name }) }));
+    const user = buildPublicUser(row);
+    return res.json({ success: true, user, token: signSession(user) });
+  } catch (err) {
+    console.error('Unexpected error in /api/auth/password/reset', err);
+    return res.status(500).json({ success: false, error: 'We couldn’t save the new password. Please try again.' });
   }
 });
 

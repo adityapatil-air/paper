@@ -127,10 +127,7 @@ const Login = () => {
               </div>
 
               <div className="auth-links-row">
-                {/* No self-service reset yet (the backend sends no email); the editorial office resets passwords. */}
-                <a href="mailto:info@buildsofttech.in?subject=Password%20reset%20request" className="form-link">
-                  Forgot your password? Email info@buildsofttech.in
-                </a>
+                <Link to="/forgot-password" state={{ email }} className="form-link">Forgot your password?</Link>
               </div>
 
               <button type="submit" disabled={loading} className="button button-primary button-block">
