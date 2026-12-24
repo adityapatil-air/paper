@@ -12,6 +12,9 @@ const router = express.Router();
 
 // New submissions accept Word only (per the Author Guidelines); revisions keep the document rule.
 const submissionUpload = makeUploader({ manuscript: 'word', copyrightForm: 'document' });
+// Papers an admin adds from the dashboard are final PDFs (POST /api/submissions?format=pdf).
+const adminPdfUpload = makeUploader({ manuscript: 'pdf', copyrightForm: 'document' });
+const isAdminPdf = (req) => req.user?.role === 'admin' && req.query.format === 'pdf';
 const upload = makeUploader({ manuscript: 'document', copyrightForm: 'document' });
 const copyrightUpload = makeUploader({ copyrightForm: 'pdf' });
 
@@ -40,10 +43,10 @@ const ensureSupabase = (res) => {
 router.post(
   '/',
   requireAuth,
-  handleUpload(submissionUpload.fields([
+  (req, res, next) => handleUpload((isAdminPdf(req) ? adminPdfUpload : submissionUpload).fields([
     { name: 'manuscript', maxCount: 1 },
     { name: 'copyrightForm', maxCount: 1 },
-  ])),
+  ]))(req, res, next),
   async (req, res) => {
     try {
       if (!ensureSupabase(res)) return;
@@ -223,8 +226,9 @@ router.post(
       }
 
       // Confirmation to the corresponding author, and a heads-up to the editorial office.
+      // Skipped for papers an admin adds: these messages announce a peer review that may not happen.
       const submitted = { id: data.id, title: data.title, pdf_url: data.pdf_url, submission_date: data.submission_date, publication_date: data.publication_date };
-      later(async () => {
+      if (!isAdminPdf(req)) later(async () => {
         await sendEmail({ to: { email: String(email).trim(), name: fullName }, ...templates.submissionReceivedAuthor({ name: fullName, paper: submitted }) });
         const admins = await getAdminRecipients();
         await notifyInApp(admins.map((a) => a.id), {

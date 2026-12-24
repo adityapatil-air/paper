@@ -11,6 +11,7 @@ const {
 const { parseFee, formatFee } = require('../paperFees');
 const { paperCode } = require('../paperCode');
 const { toJournalDate } = require('../publicationDate');
+const { getSetting } = require('../siteSettings');
 
 // Email the paper's author (account email, or the corresponding author from the form).
 const emailAuthor = (paper, build) => later(async () => {
@@ -447,7 +448,9 @@ router.post('/mark-paid', async (req, res) => {
   }
 });
 
-// POST /api/admin/publish-paper - publish an accepted paper
+// POST /api/admin/publish-paper  { paperId, doi?, issueId?, direct? }
+// Publishes an accepted paper. `direct: true` also publishes a submitted paper that never went to
+// reviewers (the admin handles it alone). `issueId` puts the paper in that journal issue.
 router.post('/publish-paper', async (req, res) => {
   try {
     if (!ensureSupabase(res)) return;
@@ -474,8 +477,25 @@ router.post('/publish-paper', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Paper not found.' });
     }
 
-    if (paper.status !== 'accepted') {
+    const direct = req.body?.direct === true && paper.status === 'submitted';
+    if (paper.status !== 'accepted' && !direct) {
       return res.status(409).json({ success: false, error: 'Only accepted papers can be published. Accept the paper after peer review first.' });
+    }
+    if (direct && !/\.pdf$/i.test(String(paper.pdf_url || '').trim())) {
+      return res.status(409).json({ success: false, error: 'Attach the final PDF before publishing this paper.' });
+    }
+
+    let issueId = null;
+    if (req.body?.issueId) {
+      issueId = parseInt(req.body.issueId, 10);
+      const { data: issue, error: issueError } = Number.isNaN(issueId)
+        ? { data: null, error: null }
+        : await supabase.from('issues').select('id').eq('id', issueId).maybeSingle();
+      if (issueError) throw issueError;
+      const specialIds = await getSetting('special_issues', []);
+      if (!issue || (Array.isArray(specialIds) && specialIds.map(Number).includes(issueId))) {
+        return res.status(400).json({ success: false, error: 'Choose a valid journal issue.' });
+      }
     }
 
     // DOIs must be registered with CrossRef by the journal; never generate one here.
@@ -502,6 +522,23 @@ router.post('/publish-paper', async (req, res) => {
       return res.status(500).json({ success: false, error: 'Failed to publish paper.' });
     }
 
+    if (issueId) {
+      // A paper belongs to exactly one issue.
+      const { error: dropError } = await supabase.from('issue_papers').delete().eq('paper_id', paper.id).neq('issue_id', issueId);
+      const { error: linkError } = dropError
+        ? { error: dropError }
+        : await supabase.from('issue_papers').upsert({ issue_id: issueId, paper_id: paper.id }, { onConflict: 'issue_id,paper_id' });
+      if (linkError) {
+        console.error('Error adding the published paper to its issue', linkError);
+        // Undo the publication, so the admin can simply try again.
+        const { error: undoError } = await supabase.from('papers')
+          .update({ status: paper.status, publication_date: paper.publication_date })
+          .eq('id', paper.id);
+        if (undoError) console.error('Error undoing publication', undoError);
+        return res.status(500).json({ success: false, error: 'The paper could not be added to that issue, so it was not published. Please try again.' });
+      }
+    }
+
     // Notify the main author about publication
     if (paper.main_author_id) {
       const { error: notifError } = await supabase
@@ -518,7 +555,9 @@ router.post('/publish-paper', async (req, res) => {
       }
     }
 
-    emailAuthor(paper, (a) => templates.paperPublishedAuthor({ name: a.name, paper }));
+    // The email links to a certificate behind the author's login, so a directly published paper
+    // without an author account sends none: the admin shares the certificate.
+    if (!direct || paper.main_author_id) emailAuthor(paper, (a) => templates.paperPublishedAuthor({ name: a.name, paper }));
     later(async () => {
       const reviewers = await getUserRecipients(await getPaperReviewerIds(paper.id));
       await notifyInApp(reviewers.map((r) => r.id), {

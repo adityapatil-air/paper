@@ -300,6 +300,7 @@ export const mockAPI = {
     }
   },
 
+  // Admin dashboard: adds a paper as a final PDF.
   submitFullPaper: async (payload) => {
     try {
       const formData = new FormData();
@@ -325,7 +326,7 @@ export const mockAPI = {
         formData.append('copyrightForm', payload.copyrightFile);
       }
 
-      const response = await fetch(`${API_BASE_URL}/api/submissions`, {
+      const response = await fetch(`${API_BASE_URL}/api/submissions?format=pdf`, {
         method: 'POST',
         headers: authHeaders(),
         body: formData,
@@ -1029,13 +1030,14 @@ mockAPI.markPaymentReceived = async (paperId) => {
   }
 };
 
-// doi: optional DOI registered with CrossRef for this paper.
-mockAPI.publishPaper = async (paperId, doi) => {
+// doi: optional DOI registered with CrossRef. issueId: journal issue to put the paper in.
+// direct: publish a submitted paper without the reviewer workflow.
+mockAPI.publishPaper = async (paperId, { doi, issueId, direct } = {}) => {
   try {
     const response = await fetch(`${API_BASE_URL}/api/admin/publish-paper`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ paperId, doi: doi || undefined })
+      body: JSON.stringify({ paperId, doi: doi || undefined, issueId: issueId || undefined, direct: direct || undefined })
     });
     const data = await readJson(response);
 

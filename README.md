@@ -89,7 +89,8 @@ The browser never reads database tables directly. Every read and write goes thro
   - request revisions;
   - accept, reject and publish (with an optional DOI).
 - Check **payment proofs** and **copyright forms** before publishing. "Mark fee as paid" is available when a record is wanted.
-- Submit papers on an author's behalf; replace manuscript and copyright files.
+- Add papers directly as a PDF and publish them without the reviewer workflow, choosing the volume and issue while publishing.
+- Download one Certificate of Publication per paper, naming all its authors. It mentions peer review only when a review is on record.
 - **Issue manager**: volume, number, month, title, description, cover image and full-issue PDF. Set the current issue and assign papers.
 - **Editorial board** editor with profile photo upload.
 - **Important dates** editor with a calendar picker (or "To be announced").
@@ -290,7 +291,7 @@ All endpoints are prefixed with `/api`. Authenticated calls send `Authorization:
 | Papers | `GET /papers/published`, `GET /papers/:id`, `GET /papers/:id/download` | Public for published papers; otherwise author, assigned reviewer or admin |
 | | `GET /papers` | Auth (scoped to the user's role) |
 | | `POST /papers`, `DELETE /papers/:id` | Auth / Admin |
-| Submissions | `POST /submissions` (DOC/DOCX) | Auth |
+| Submissions | `POST /submissions` (DOC/DOCX; admins send a PDF with `?format=pdf`) | Auth |
 | | `POST /submissions/:paperId/revision` | Owner, only when revisions were requested |
 | | `POST /submissions/:paperId/copyright` (PDF) | Owner, after acceptance |
 | Reviews | `POST /reviews` | Reviewer assigned to the paper |
@@ -306,7 +307,7 @@ All endpoints are prefixed with `/api`. Authenticated calls send `Authorization:
 | Settings | `GET /settings/important-dates`, `GET /settings/editorial-board` | Public |
 | | `POST /settings/important-dates`, `POST /settings/editorial-board`, `POST /settings/editorial-board/photo` | Admin |
 | Notifications | `GET /notifications`, `POST /notifications/:id/read`, `DELETE /notifications/:id` | Auth (own notifications) |
-| Certificates | `GET /certificates/mine`, `GET /certificates/:type/:paperId` (`review` / `author`) | Eligible reviewer / author of a published paper |
+| Certificates | `GET /certificates/mine`, `GET /certificates/:type/:paperId` (`review` / `author`) | Eligible reviewer / author of a published paper; admins get `author` for any published paper |
 
 Errors use a consistent shape: `{ "success": false, "error": "Human-readable message", "code": "OPTIONAL_CODE" }`.
 

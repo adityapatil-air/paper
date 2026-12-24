@@ -8,7 +8,8 @@ const router = express.Router();
 
 // Certificates are issued once a paper is published:
 //   - review: to each reviewer who submitted a review for it
-//   - author: to the submitting author
+//   - author: to the submitting author. An admin gets one certificate for the whole paper instead,
+//     presented to all its authors together
 // Numbers are derived from the paper and the recipient, so the same certificate always
 // carries the same number and can be checked against the database.
 
@@ -22,7 +23,9 @@ const ensureSupabase = (res) => {
 
 const certificateNumber = (type, paper, userId) => {
   const year = String(paper.publication_date || '').slice(0, 4) || new Date().getFullYear();
-  return `IJEPA-${type === 'review' ? 'REV' : 'AUT'}-${year}-${String(paper.id).padStart(4, '0')}-${String(userId).padStart(3, '0')}`;
+  const base = `IJEPA-${type === 'review' ? 'REV' : 'AUT'}-${year}-${String(paper.id).padStart(4, '0')}`;
+  // The paper's shared certificate has no single recipient.
+  return userId ? `${base}-${String(userId).padStart(3, '0')}` : base;
 };
 
 // Issue the paper was published in, if it has been assigned to one.
@@ -100,6 +103,7 @@ router.get('/:type/:paperId', requireAuth, async (req, res) => {
     if (userError) throw userError;
     if (!user) return res.status(404).json({ success: false, error: 'Account not found.' });
 
+    const wholePaper = req.user.role === 'admin' && type === 'author';
     let reviewDate = null;
     if (type === 'review') {
       const { data: review } = await supabase
@@ -112,24 +116,33 @@ router.get('/:type/:paperId', requireAuth, async (req, res) => {
         .maybeSingle();
       if (!review) return res.status(403).json({ success: false, error: 'Only reviewers of this paper can download this certificate.' });
       reviewDate = review.submitted_date;
-    } else if (paper.main_author_id !== user.id) {
+    } else if (!wholePaper && paper.main_author_id !== user.id) {
       return res.status(403).json({ success: false, error: 'Only the author of this paper can download this certificate.' });
     }
 
     const issue = await loadIssueFor(paperId);
 
+    // The certificate mentions peer review only when a review is on record.
+    const { count: reviewCount, error: countError } = await supabase
+      .from('reviews')
+      .select('id', { count: 'exact', head: true })
+      .eq('paper_id', paperId);
+    if (countError) throw countError;
+
     return res.json({
       success: true,
       certificate: {
         type,
-        number: certificateNumber(type, paper, user.id),
-        recipientName: user.name,
-        recipientAffiliation: user.affiliation || null,
+        number: certificateNumber(type, paper, wholePaper ? null : user.id),
+        wholePaper,
+        recipientName: wholePaper ? (paper.authors || []).join(', ') : user.name,
+        recipientAffiliation: wholePaper ? null : user.affiliation || null,
         paperTitle: paper.title,
         paperCode: paperCode(paper),
         authors: paper.authors || [],
         publicationDate: toJournalDate(paper.publication_date),
         reviewDate,
+        peerReviewed: Boolean(reviewCount),
         doi: paper.doi || null,
         issue,
       },

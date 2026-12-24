@@ -44,6 +44,11 @@ const Certificate = () => {
     return () => { active = false; };
   }, [type, paperId]);
 
+  // The browser suggests the page title as the PDF's file name.
+  useEffect(() => {
+    if (state.cert) document.title = `IJEPA Certificate - ${state.cert.wholePaper ? '' : `${state.cert.recipientName} - `}${state.cert.paperCode}`;
+  }, [state.cert]);
+
   // Fit the fixed-size sheet to the available width.
   useLayoutEffect(() => {
     const el = frameRef.current;
@@ -111,11 +116,11 @@ const Certificate = () => {
             </aside>
 
             <div className="cert-main">
-              <p className="cert-kicker">Peer-reviewed · Open access</p>
+              <p className="cert-kicker">{cert.peerReviewed ? 'Peer-reviewed · Open access' : 'Open access'}</p>
               <h1 className="cert-heading">Certificate<span>of {kind}</span></h1>
 
               <p className="cert-lead">This certificate is presented to</p>
-              <p className="cert-name">{cert.recipientName}</p>
+              <p className={`cert-name${cert.wholePaper && cert.authors.length > 1 ? (cert.recipientName.length > 160 ? ' is-long' : ' is-group') : ''}`}>{cert.recipientName}</p>
               {cert.recipientAffiliation && <p className="cert-affiliation">{cert.recipientAffiliation}</p>}
 
               <span className="cert-divider" aria-hidden="true" />
@@ -124,13 +129,13 @@ const Certificate = () => {
                 {isReview ? 'in recognition of serving as a peer reviewer for the manuscript' : 'for the publication of the research paper'}
               </p>
               <p className="cert-paper">{cert.paperTitle}</p>
-              {!isReview && Array.isArray(cert.authors) && cert.authors.length > 1 && (
+              {!isReview && !cert.wholePaper && Array.isArray(cert.authors) && cert.authors.length > 1 && (
                 <p className="cert-authors">Authors: {cert.authors.join(', ')}</p>
               )}
               <p className="cert-body">
                 {isReview
                   ? <>published in IJEPA{where ? `, ${where}` : ''}. We sincerely thank you for your contribution to the quality and integrity of our peer-review process.</>
-                  : <>published in IJEPA{where ? `, ${where}` : ''}{cert.publicationDate ? ` on ${longDate(cert.publicationDate)}` : ''}, following double-blind peer review.</>}
+                  : <>published in IJEPA{where ? `, ${where}` : ''}{cert.publicationDate ? ` on ${longDate(cert.publicationDate)}` : ''}{cert.peerReviewed ? ', following double-blind peer review' : ''}.</>}
               </p>
 
               <footer className="cert-foot">

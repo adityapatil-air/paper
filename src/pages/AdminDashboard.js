@@ -41,6 +41,12 @@ const displayToIsoDate = (value) => {
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().slice(0, 10);
 };
 
+const isPdf = (paper) => /\.pdf$/i.test(String(paper?.pdfUrl || '').trim());
+const issueLabel = (issue) => {
+  const when = [issue.month, issue.year].filter(Boolean).join(' ');
+  return `Volume ${issue.volume}, Issue ${issue.issue}${when ? ` (${when})` : ''}`;
+};
+
 const AdminDashboard = () => {
   const { user } = useAuth();
   const toast = useToast();
@@ -111,6 +117,10 @@ const AdminDashboard = () => {
   const [acceptFee, setAcceptFee] = useState('1500');
   const [accepting, setAccepting] = useState(false);
   const [publishDoi, setPublishDoi] = useState('');
+  const [publishIssueId, setPublishIssueId] = useState('');
+  const [publishPdf, setPublishPdf] = useState(null);
+  const [publishError, setPublishError] = useState('');
+  const [certificatePaper, setCertificatePaper] = useState(null);
   const [markPaidPaper, setMarkPaidPaper] = useState(null);
   const [markingPaid, setMarkingPaid] = useState(false);
 
@@ -120,12 +130,6 @@ const AdminDashboard = () => {
   const [pdfPageNumber, setPdfPageNumber] = useState(1);
   const [pdfZoom, setPdfZoom] = useState(1);
   const [pdfViewerError, setPdfViewerError] = useState('');
-
-  const [showReplaceFilesModal, setShowReplaceFilesModal] = useState(false);
-  const [replaceFilesPaper, setReplaceFilesPaper] = useState(null);
-  const [replaceManuscriptFile, setReplaceManuscriptFile] = useState(null);
-  const [replaceCopyrightFile, setReplaceCopyrightFile] = useState(null);
-  const [replaceFilesSubmitting, setReplaceFilesSubmitting] = useState(false);
 
   const [showAssignIssueModal, setShowAssignIssueModal] = useState(false);
   const [assignIssuePaper, setAssignIssuePaper] = useState(null);
@@ -249,7 +253,7 @@ const AdminDashboard = () => {
     e.preventDefault();
 
     if (!adminSubmitForm.manuscriptFile) {
-      setAdminFileError('Attach the manuscript (DOC or DOCX) before submitting.');
+      setAdminFileError('Attach the paper as a PDF before submitting.');
       return;
     }
 
@@ -331,50 +335,6 @@ const AdminDashboard = () => {
   const handlePdfZoomIn = () => setPdfZoom((prev) => Math.min(prev + 0.25, 2));
   const handlePdfZoomOut = () => setPdfZoom((prev) => Math.max(prev - 0.25, 0.5));
   const handlePdfResetZoom = () => setPdfZoom(1);
-
-  const openReplaceFilesModal = (paper) => {
-    setReplaceFilesPaper(paper);
-    setReplaceManuscriptFile(null);
-    setReplaceCopyrightFile(null);
-    setShowReplaceFilesModal(true);
-  };
-
-  const closeReplaceFilesModal = () => {
-    if (replaceFilesSubmitting) return;
-    setShowReplaceFilesModal(false);
-    setReplaceFilesPaper(null);
-    setReplaceManuscriptFile(null);
-    setReplaceCopyrightFile(null);
-  };
-
-  const handleConfirmReplaceFiles = async () => {
-    if (!replaceFilesPaper) return;
-    if (!replaceManuscriptFile && !replaceCopyrightFile) {
-      toast.error('Please choose at least one file to upload.');
-      return;
-    }
-
-    try {
-      setReplaceFilesSubmitting(true);
-      const result = await mockAPI.adminReplacePaperFiles(replaceFilesPaper.id, {
-        manuscriptFile: replaceManuscriptFile,
-        copyrightFile: replaceCopyrightFile,
-      });
-
-      if (result.success) {
-        toast.success('Paper files updated successfully.');
-        closeReplaceFilesModal();
-        await loadAdminData();
-      } else {
-        toast.error(result.error || 'Failed to update paper files.');
-      }
-    } catch (err) {
-      console.error('Admin replace files failed', err);
-      toast.error('Failed to update paper files.');
-    } finally {
-      setReplaceFilesSubmitting(false);
-    }
-  };
 
   useEffect(() => {
     loadAdminData();
@@ -481,6 +441,9 @@ const AdminDashboard = () => {
       if (result.success) {
         toast.success('Paper deleted successfully.');
         setShowDeletePaperModal(false);
+        setIssuePapersByIssueId((prev) => Object.fromEntries(
+          Object.entries(prev).map(([issueId, list]) => [issueId, list.filter((p) => p.id !== deleteModalPaper.id)])
+        ));
         setDeleteModalPaper(null);
         await loadAdminData();
       } else {
@@ -671,20 +634,6 @@ const AdminDashboard = () => {
     }));
 
     persistEditorialBoard(normalized);
-  };
-
-  const handlePublishPaper = async (paperId, doi) => {
-    try {
-      const result = await mockAPI.publishPaper(paperId, doi);
-      if (result.success) {
-        toast.success('Paper published successfully.');
-        loadAdminData();
-      } else {
-        toast.error(result.error || 'Failed to publish paper.');
-      }
-    } catch (error) {
-      toast.error('An error occurred while publishing the paper.');
-    }
   };
 
   const openRequestRevisionsModal = (paper) => {
@@ -1029,10 +978,17 @@ const AdminDashboard = () => {
 
   // --- presentation helpers (UI only) ----------------------------------------------------
 
+  // Accepted papers finish the reviewer workflow; submitted ones can be published directly by the admin.
+  const canPublish = (paper) => paper?.status === 'accepted' || paper?.status === 'submitted';
+
   const requestPublish = (paper) => {
     setManagePaper(null);
     setQuickPublishPaper(paper);
     setPublishDoi(paper?.doi || '');
+    const currentIssue = paper?.assignedIssue || issues.find((issue) => issue.isCurrent);
+    setPublishIssueId(currentIssue ? String(currentIssue.id) : '');
+    setPublishPdf(null);
+    setPublishError('');
     setShowQuickPublishModal(true);
   };
 
@@ -1090,12 +1046,38 @@ const AdminDashboard = () => {
   };
 
   const confirmPublish = async () => {
-    if (!quickPublishPaper) return;
+    if (!quickPublishPaper || publishing) return;
+    const paper = quickPublishPaper;
     setPublishing(true);
-    await handlePublishPaper(quickPublishPaper.id, publishDoi.trim());
-    setPublishing(false);
-    setShowQuickPublishModal(false);
-    setQuickPublishPaper(null);
+    setPublishError('');
+    try {
+      // Authors submit Word files; the published version must be a PDF.
+      if (publishPdf) {
+        const upload = await mockAPI.adminReplacePaperFiles(paper.id, { manuscriptFile: publishPdf });
+        if (!upload.success) {
+          setPublishError(upload.error);
+          return;
+        }
+      }
+      const result = await mockAPI.publishPaper(paper.id, {
+        doi: publishDoi.trim(),
+        issueId: publishIssueId ? Number(publishIssueId) : null,
+        direct: paper.status === 'submitted',
+      });
+      if (!result.success) {
+        setPublishError(result.error);
+        return;
+      }
+      toast.success('Paper published. Its certificate is ready.');
+      setShowQuickPublishModal(false);
+      setQuickPublishPaper(null);
+      setIssuePapersByIssueId({}); // issue contents changed; reload them when expanded
+      setExpandedIssueId(null);
+      setCertificatePaper(paper);
+      loadAdminData();
+    } finally {
+      setPublishing(false);
+    }
   };
 
   const confirmDeleteIssue = async () => {
@@ -1216,6 +1198,19 @@ const AdminDashboard = () => {
     <button type="button" className="icon-btn" onClick={() => setManagePaper(paper)} aria-label={`Manage ${paper.title}`}>
       <Icon name="edit" size={15} /> Manage
     </button>
+  );
+
+  const publishButton = (paper) => canPublish(paper) && (
+    <button type="button" onClick={() => requestPublish(paper)} className="button button-primary button-small" aria-label={`Publish ${paper.title}`}>
+      <Icon name="globe" size={15} /> Publish
+    </button>
+  );
+
+  // One certificate per paper, naming all its authors. Opens in a new tab, ready to save as PDF.
+  const certificateLink = (paper, className = 'icon-btn') => (
+    <a href={`/certificate/author/${paper.id}`} target="_blank" rel="noopener noreferrer" className={className} aria-label={`Certificate for ${paper.title}`}>
+      <Icon name="star" size={15} /> Certificate
+    </a>
   );
 
   const searchEmpty = (onReset) => (
@@ -1347,6 +1342,8 @@ const AdminDashboard = () => {
                                     <Icon name="download" size={16} />
                                   </a>
                                 )}
+                                {publishButton(paper)}
+                                {paper.status === 'published' && certificateLink(paper)}
                                 {manageButton(paper)}
                               </div>
                             </td>
@@ -1400,6 +1397,7 @@ const AdminDashboard = () => {
                                 <button type="button" onClick={() => openAssignReviewer(paper)} className="button button-primary button-small">
                                   <Icon name="user" size={15} /> Assign reviewer
                                 </button>
+                                {publishButton(paper)}
                                 {manageButton(paper)}
                               </div>
                             </td>
@@ -1477,11 +1475,7 @@ const AdminDashboard = () => {
                                           <Icon name="checkCircle" size={15} /> Accept
                                         </button>
                                       )}
-                                      {paper.status === 'accepted' && (
-                                        <button type="button" onClick={() => requestPublish(paper)} className="button button-primary button-small">
-                                          <Icon name="globe" size={15} /> Publish
-                                        </button>
-                                      )}
+                                      {publishButton(paper)}
                                       {manageButton(paper)}
                                     </div>
                                   </td>
@@ -1589,14 +1583,26 @@ const AdminDashboard = () => {
                                       : <strong>{paper.title}</strong>}
                                     <span>{joinAuthors(paper.authors)}</span>
                                   </div>
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    onClick={() => openAssignPaperToIssueModal({ ...paper, assignedIssue: issue })}
-                                    aria-label={`Move ${paper.title} to another issue`}
-                                  >
-                                    <Icon name="book" size={15} /> Move
-                                  </button>
+                                  <div className="row-actions">
+                                    {certificateLink(paper)}
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      onClick={() => openAssignPaperToIssueModal({ ...paper, assignedIssue: issue })}
+                                      aria-label={`Move ${paper.title} to another issue`}
+                                    >
+                                      <Icon name="book" size={15} /> Move
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="icon-btn is-square icon-btn-danger"
+                                      onClick={() => openDeletePaperModal(paper)}
+                                      aria-label={`Delete ${paper.title}`}
+                                      title="Delete paper"
+                                    >
+                                      <Icon name="trash" size={16} />
+                                    </button>
+                                  </div>
                                 </li>
                               ))
                             )}
@@ -1799,7 +1805,7 @@ const AdminDashboard = () => {
                 <Icon name="checkCircle" size={16} /> Accept paper
               </button>
             )}
-            {managePaper.status === 'accepted' && (
+            {canPublish(managePaper) && (
               <button type="button" className="button button-primary" onClick={() => requestPublish(managePaper)}>
                 <Icon name="globe" size={16} /> Publish paper
               </button>
@@ -1867,14 +1873,6 @@ const AdminDashboard = () => {
             <div className="detail-section">
               <h3>Actions</h3>
               <div className="row-actions">
-                {managePaper.pdfUrl && (
-                  <a href={managePaper.pdfUrl} target="_blank" rel="noopener noreferrer" className="icon-btn">
-                    <Icon name="download" size={15} /> Download paper
-                  </a>
-                )}
-                <button type="button" className="icon-btn" onClick={() => { const p = managePaper; setManagePaper(null); openReplaceFilesModal(p); }}>
-                  <Icon name="upload" size={15} /> Upload / replace files
-                </button>
                 {(managePaper.status === 'submitted' || managePaper.status === 'under_review' || managePaper.status === 'revisions_requested') && (
                   <button type="button" className="icon-btn" onClick={() => openAssignReviewer(managePaper)}>
                     <Icon name="user" size={15} /> {managePaper.status === 'submitted' ? 'Assign reviewer' : 'Assign more reviewers'}
@@ -1895,6 +1893,7 @@ const AdminDashboard = () => {
                     <Icon name="credit" size={15} /> Mark fee as paid
                   </button>
                 )}
+                {managePaper.status === 'published' && certificateLink(managePaper)}
                 {managePaper.status === 'published' && issues.length > 0 && (
                   <button type="button" className="icon-btn" onClick={() => { const p = managePaper; setManagePaper(null); openAssignPaperToIssueModal(p); }}>
                     <Icon name="book" size={15} /> {managePaper.assignedIssue ? 'Change journal issue' : 'Add to journal issue'}
@@ -1925,7 +1924,7 @@ const AdminDashboard = () => {
         closeDisabled={adminSubmittingPaper}
         size="lg"
         title="Submit new paper"
-        description="Submit a manuscript on behalf of an author."
+        description="Add a paper as a PDF. You can then publish it directly or assign a reviewer."
         footer={(
           <>
             <button type="button" onClick={() => setShowAdminSubmitModal(false)} disabled={adminSubmittingPaper} className="button button-ghost">Cancel</button>
@@ -2000,34 +1999,14 @@ const AdminDashboard = () => {
 
           <FilePicker
             id="as-manuscript"
-            label="Manuscript (DOC or DOCX)"
-            extensions={['doc', 'docx']}
+            label="Paper (PDF)"
+            extensions={['pdf']}
             file={adminSubmitForm.manuscriptFile}
             onChange={(f) => { setAdminSubmitForm((prev) => ({ ...prev, manuscriptFile: f })); setAdminFileError(''); }}
             disabled={adminSubmittingPaper}
           />
           {adminFileError && <p className="field-error" role="alert"><Icon name="alert" size={15} />{adminFileError}</p>}
         </form>
-      </Modal>
-
-      {/* Replace files */}
-      <Modal
-        open={showReplaceFilesModal && Boolean(replaceFilesPaper)}
-        onClose={closeReplaceFilesModal}
-        closeDisabled={replaceFilesSubmitting}
-        title="Upload / replace paper files"
-        description={replaceFilesPaper?.title}
-        footer={(
-          <>
-            <button type="button" onClick={closeReplaceFilesModal} disabled={replaceFilesSubmitting} className="button button-ghost">Cancel</button>
-            <button type="button" onClick={handleConfirmReplaceFiles} disabled={replaceFilesSubmitting || (!replaceManuscriptFile && !replaceCopyrightFile)} className="button button-primary" aria-busy={replaceFilesSubmitting || undefined}>
-              {replaceFilesSubmitting ? <><Spinner size="sm" /> Uploading…</> : <><Icon name="upload" size={16} /> Upload</>}
-            </button>
-          </>
-        )}
-      >
-        <FilePicker id="rf-manuscript" label="Final manuscript (PDF)" optional extensions={['pdf']} file={replaceManuscriptFile} onChange={setReplaceManuscriptFile} disabled={replaceFilesSubmitting} />
-        <FilePicker id="rf-copyright" label="New copyright form" optional extensions={['pdf']} file={replaceCopyrightFile} onChange={setReplaceCopyrightFile} disabled={replaceFilesSubmitting} />
       </Modal>
 
       {/* PDF viewer */}
@@ -2184,10 +2163,29 @@ const AdminDashboard = () => {
         confirmLabel="Yes, publish"
         busyLabel="Publishing…"
         busy={publishing}
+        confirmDisabled={!isPdf(quickPublishPaper) && !publishPdf}
         onCancel={() => { if (!publishing) { setShowQuickPublishModal(false); setQuickPublishPaper(null); } }}
         onConfirm={confirmPublish}
       >
         {quickPublishPaper && <div className="paper-ref"><strong>{quickPublishPaper.title}</strong><span>{paperCode(quickPublishPaper)}</span></div>}
+        {quickPublishPaper?.status === 'submitted' && (
+          <Alert type="info" message="This paper has not been through peer review. Publishing it now skips the reviewer steps, and its certificate won't mention peer review." />
+        )}
+        {quickPublishPaper && (
+          <div className="form-group">
+            <label htmlFor="publish-issue">Volume and issue</label>
+            <select id="publish-issue" value={publishIssueId} onChange={(e) => setPublishIssueId(e.target.value)} className="form-select" disabled={publishing} aria-describedby="publish-issue-hint">
+              <option value="">Not in an issue yet</option>
+              {issues.map((issue) => (
+                <option key={issue.id} value={issue.id}>{issueLabel(issue)}</option>
+              ))}
+            </select>
+            <p id="publish-issue-hint" className="form-hint">Shown on the paper page and on the certificate. Create new issues in Journal issues.</p>
+          </div>
+        )}
+        {quickPublishPaper && !isPdf(quickPublishPaper) && (
+          <FilePicker id="publish-pdf" label="Final paper (PDF)" extensions={['pdf']} file={publishPdf} onChange={setPublishPdf} disabled={publishing} />
+        )}
         {quickPublishPaper && (
           <div className="form-group">
             <label htmlFor="publish-doi">DOI (optional)</label>
@@ -2204,15 +2202,37 @@ const AdminDashboard = () => {
             <p id="publish-doi-hint" className="form-hint">Enter the DOI registered with CrossRef for this paper. Leave it empty if none has been registered yet.</p>
           </div>
         )}
-        {quickPublishPaper && quickPublishPaper.paymentStatus !== 'paid' && (
+        {quickPublishPaper?.status === 'accepted' && quickPublishPaper.paymentStatus !== 'paid' && (
           paperProofs.items.length
             ? <p>Payment proof: <a href={paperProofs.items[0].url} target="_blank" rel="noopener noreferrer">check the author's screenshot</a> before publishing.</p>
             : !paperProofs.loading && <Alert type="warning" message="The author hasn't sent payment proof for this paper yet." />
         )}
-        {quickPublishPaper && !quickPublishPaper.copyrightUrl && (
+        {quickPublishPaper?.status === 'accepted' && !quickPublishPaper.copyrightUrl && (
           <Alert type="warning" message="The author has not uploaded the signed copyright form yet." />
         )}
+        {publishError && <Alert type="error" message={publishError} />}
       </ConfirmDialog>
+
+      {/* Published: hand over the certificate */}
+      <Modal
+        open={Boolean(certificatePaper)}
+        onClose={() => setCertificatePaper(null)}
+        size="sm"
+        title="Paper published"
+        footer={certificatePaper && (
+          <>
+            <button type="button" className="button button-ghost" onClick={() => setCertificatePaper(null)}>Close</button>
+            {certificateLink(certificatePaper, 'button button-primary')}
+          </>
+        )}
+      >
+        {certificatePaper && (
+          <>
+            <div className="paper-ref"><strong>{certificatePaper.title}</strong><span>{joinAuthors(certificatePaper.authors)}</span></div>
+            <p className="form-hint">Open the certificate, choose Download PDF and share it with the authors. You can open it again later from All papers or Journal issues.</p>
+          </>
+        )}
+      </Modal>
 
       {/* Mark fee as paid */}
       <ConfirmDialog
@@ -2485,7 +2505,7 @@ const AdminDashboard = () => {
             <option value="">Choose an issue…</option>
             {issues.map((issue) => (
               <option key={issue.id} value={issue.id}>
-                {`Volume ${issue.volume}, Issue ${issue.issue} (${issue.month} ${issue.year})`}
+                {issueLabel(issue)}
               </option>
             ))}
           </select>
