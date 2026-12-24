@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { mockAPI } from '../data/mockData';
+import { defaultImportantDates } from '../utils/importantDates';
 
 const CallForPapers = () => {
   const [importantDates, setImportantDates] = useState(null);
@@ -16,13 +17,6 @@ const CallForPapers = () => {
     loadDates();
   }, []);
 
-  const fallbackDates = [
-    ['Manuscript Submission Deadline', '20 December 2024'],
-    ['Notification of Acceptance', 'To be announced'],
-    ['Final Camera-Ready Paper Due', 'To be announced'],
-    ['Publication Date', 'To be announced']
-  ];
-
   const desiredDateOrder = [
     'Manuscript Submission Deadline',
     'Notification of Acceptance',
@@ -30,11 +24,10 @@ const CallForPapers = () => {
     'Publication Date'
   ];
 
-  const dateEntries = importantDates && typeof importantDates === 'object'
-    ? desiredDateOrder
-      .map((label) => [label, importantDates[label]])
-      .filter(([, value]) => value !== undefined)
-    : fallbackDates;
+  const dates = importantDates && typeof importantDates === 'object' ? importantDates : defaultImportantDates();
+  const dateEntries = desiredDateOrder
+    .map((label) => [label, dates[label]])
+    .filter(([, value]) => value !== undefined);
 
   return (
     <div className="call-for-papers-page">

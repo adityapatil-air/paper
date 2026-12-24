@@ -18,6 +18,7 @@ import StatusBadge, { Badge } from '../components/ui/StatusBadge';
 import Stars, { RECOMMENDATIONS, recommendationLabel } from '../components/ui/Stars';
 import { DashboardSkeleton, Skeleton } from '../components/ui/Skeleton';
 import { DashHeader, StatCard, FilterBar, Segmented, SORT_OPTIONS, formatDate, joinAuthors } from '../components/ui/DashHeader';
+import { defaultImportantDates } from '../utils/importantDates';
 
 pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
@@ -139,12 +140,7 @@ const AdminDashboard = () => {
   // Journal issue editor: null = closed, { issue: null } = create, { issue } = edit
   const [issueEditor, setIssueEditor] = useState(null);
 
-  const [importantDates, setImportantDates] = useState({
-    'Manuscript Submission Deadline': '20 December 2024',
-    'Notification of Acceptance': 'To be announced',
-    'Final Camera-Ready Paper Due': 'To be announced',
-    'Publication Date': 'To be announced',
-  });
+  const [importantDates, setImportantDates] = useState(() => defaultImportantDates());
   const [importantDatesLoading, setImportantDatesLoading] = useState(false);
   const [importantDatesSaving, setImportantDatesSaving] = useState(false);
 
@@ -1629,7 +1625,7 @@ const AdminDashboard = () => {
                 <div className="dash-panel-head">
                   <div>
                     <h2 id="sec-dates">Important dates</h2>
-                    <p>Update the dates shown on the Call for Papers page.</p>
+                    <p>Shown on the Call for Papers page. When the month ends, these dates move to the new month automatically and keep the same days.</p>
                   </div>
                   <button type="button" onClick={handleSaveImportantDates} disabled={importantDatesSaving || importantDatesLoading} className="button button-primary button-small">
                     {importantDatesSaving ? <><Spinner size="sm" /> Saving…</> : 'Save changes'}

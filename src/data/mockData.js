@@ -1,4 +1,5 @@
 // Mock data for the research paper review platform
+import { rollImportantDates } from '../utils/importantDates';
 
 const getApiBaseUrl = () => {
   if (process.env.REACT_APP_API_URL) return process.env.REACT_APP_API_URL;
@@ -824,7 +825,7 @@ export const mockAPI = {
         return { success: false, error: data.error || 'Failed to load important dates.' };
       }
 
-      return { success: true, dates: data.dates || null };
+      return { success: true, dates: rollImportantDates(data.dates) || null };
     } catch (error) {
       console.error('getImportantDates error', error);
       return { success: false, error: 'Failed to load important dates.' };
