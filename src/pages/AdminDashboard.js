@@ -1045,6 +1045,12 @@ const AdminDashboard = () => {
     }
   };
 
+  const closePublish = () => {
+    if (publishing) return;
+    setShowQuickPublishModal(false);
+    setQuickPublishPaper(null);
+  };
+
   const confirmPublish = async () => {
     if (!quickPublishPaper || publishing) return;
     const paper = quickPublishPaper;
@@ -1207,9 +1213,9 @@ const AdminDashboard = () => {
   );
 
   // One certificate per paper, naming all its authors. Opens in a new tab, ready to save as PDF.
-  const certificateLink = (paper, className = 'icon-btn') => (
-    <a href={`/certificate/author/${paper.id}`} target="_blank" rel="noopener noreferrer" className={className} aria-label={`Certificate for ${paper.title}`}>
-      <Icon name="star" size={15} /> Certificate
+  const certificateLink = (paper, { className = 'icon-btn', label = 'Cert' } = {}) => (
+    <a href={`/certificate/author/${paper.id}`} target="_blank" rel="noopener noreferrer" className={className} aria-label={`${label}: certificate for ${paper.title}`} title="Open certificate">
+      <Icon name="star" size={15} /> {label}
     </a>
   );
 
@@ -1893,7 +1899,7 @@ const AdminDashboard = () => {
                     <Icon name="credit" size={15} /> Mark fee as paid
                   </button>
                 )}
-                {managePaper.status === 'published' && certificateLink(managePaper)}
+                {managePaper.status === 'published' && certificateLink(managePaper, { label: 'Certificate' })}
                 {managePaper.status === 'published' && issues.length > 0 && (
                   <button type="button" className="icon-btn" onClick={() => { const p = managePaper; setManagePaper(null); openAssignPaperToIssueModal(p); }}>
                     <Icon name="book" size={15} /> {managePaper.assignedIssue ? 'Change journal issue' : 'Add to journal issue'}
@@ -2156,62 +2162,75 @@ const AdminDashboard = () => {
       </ConfirmDialog>
 
       {/* Publish */}
-      <ConfirmDialog
+      <Modal
         open={showQuickPublishModal && Boolean(quickPublishPaper)}
-        title="Publish this paper?"
-        message="The paper will become publicly visible on the journal site."
-        confirmLabel="Yes, publish"
-        busyLabel="Publishing…"
-        busy={publishing}
-        confirmDisabled={!isPdf(quickPublishPaper) && !publishPdf}
-        onCancel={() => { if (!publishing) { setShowQuickPublishModal(false); setQuickPublishPaper(null); } }}
-        onConfirm={confirmPublish}
+        onClose={closePublish}
+        closeDisabled={publishing}
+        size="lg"
+        title="Publish paper"
+        description="It becomes publicly visible on the journal site."
+        footer={(
+          <>
+            <button type="button" className="button button-ghost" onClick={closePublish} disabled={publishing} data-autofocus>Cancel</button>
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={confirmPublish}
+              disabled={publishing || (!isPdf(quickPublishPaper) && !publishPdf)}
+              aria-busy={publishing || undefined}
+            >
+              {publishing ? <><Spinner size="sm" /> Publishing…</> : <><Icon name="globe" size={16} /> Publish now</>}
+            </button>
+          </>
+        )}
       >
-        {quickPublishPaper && <div className="paper-ref"><strong>{quickPublishPaper.title}</strong><span>{paperCode(quickPublishPaper)}</span></div>}
-        {quickPublishPaper?.status === 'submitted' && (
-          <Alert type="info" message="This paper has not been through peer review. Publishing it now skips the reviewer steps, and its certificate won't mention peer review." />
-        )}
         {quickPublishPaper && (
-          <div className="form-group">
-            <label htmlFor="publish-issue">Volume and issue</label>
-            <select id="publish-issue" value={publishIssueId} onChange={(e) => setPublishIssueId(e.target.value)} className="form-select" disabled={publishing} aria-describedby="publish-issue-hint">
-              <option value="">Not in an issue yet</option>
-              {issues.map((issue) => (
-                <option key={issue.id} value={issue.id}>{issueLabel(issue)}</option>
-              ))}
-            </select>
-            <p id="publish-issue-hint" className="form-hint">Shown on the paper page and on the certificate. Create new issues in Journal issues.</p>
+          <div className="publish-form">
+            <div className="paper-ref"><strong>{quickPublishPaper.title}</strong><span>{paperCode(quickPublishPaper)} · {joinAuthors(quickPublishPaper.authors)}</span></div>
+            {quickPublishPaper.status === 'submitted' && (
+              <Alert type="info" message="Not peer reviewed: publishing now skips the reviewer steps, and the certificate won't mention peer review." />
+            )}
+            <div className="field-grid-2">
+              <div className="field">
+                <div className="field-label"><label htmlFor="publish-issue">Volume and issue</label></div>
+                <select id="publish-issue" value={publishIssueId} onChange={(e) => setPublishIssueId(e.target.value)} className="form-select" disabled={publishing} aria-describedby="publish-issue-hint">
+                  <option value="">Not in an issue yet</option>
+                  {issues.map((issue) => (
+                    <option key={issue.id} value={issue.id}>{issueLabel(issue)}</option>
+                  ))}
+                </select>
+                <p id="publish-issue-hint" className="field-hint">Shown on the paper page and certificate.</p>
+              </div>
+              <div className="field">
+                <div className="field-label"><label htmlFor="publish-doi">DOI<span className="optional">(optional)</span></label></div>
+                <input
+                  id="publish-doi"
+                  type="text"
+                  className="form-input"
+                  value={publishDoi}
+                  onChange={(e) => setPublishDoi(e.target.value)}
+                  placeholder="10.xxxx/ijepa.2026.001"
+                  aria-describedby="publish-doi-hint"
+                  disabled={publishing}
+                />
+                <p id="publish-doi-hint" className="field-hint">Only if already registered with CrossRef.</p>
+              </div>
+            </div>
+            {!isPdf(quickPublishPaper) && (
+              <FilePicker id="publish-pdf" label="Final paper (PDF)" extensions={['pdf']} file={publishPdf} onChange={setPublishPdf} disabled={publishing} />
+            )}
+            {quickPublishPaper.status === 'accepted' && quickPublishPaper.paymentStatus !== 'paid' && (
+              paperProofs.items.length
+                ? <p>Payment proof: <a href={paperProofs.items[0].url} target="_blank" rel="noopener noreferrer" className="view-link">check the author's screenshot</a> before publishing.</p>
+                : !paperProofs.loading && <Alert type="warning" message="The author hasn't sent payment proof for this paper yet." />
+            )}
+            {quickPublishPaper.status === 'accepted' && !quickPublishPaper.copyrightUrl && (
+              <Alert type="warning" message="The author has not uploaded the signed copyright form yet." />
+            )}
+            {publishError && <Alert type="error" message={publishError} />}
           </div>
         )}
-        {quickPublishPaper && !isPdf(quickPublishPaper) && (
-          <FilePicker id="publish-pdf" label="Final paper (PDF)" extensions={['pdf']} file={publishPdf} onChange={setPublishPdf} disabled={publishing} />
-        )}
-        {quickPublishPaper && (
-          <div className="form-group">
-            <label htmlFor="publish-doi">DOI (optional)</label>
-            <input
-              id="publish-doi"
-              type="text"
-              className="form-input"
-              value={publishDoi}
-              onChange={(e) => setPublishDoi(e.target.value)}
-              placeholder="10.xxxx/ijepa.2026.001"
-              aria-describedby="publish-doi-hint"
-              disabled={publishing}
-            />
-            <p id="publish-doi-hint" className="form-hint">Enter the DOI registered with CrossRef for this paper. Leave it empty if none has been registered yet.</p>
-          </div>
-        )}
-        {quickPublishPaper?.status === 'accepted' && quickPublishPaper.paymentStatus !== 'paid' && (
-          paperProofs.items.length
-            ? <p>Payment proof: <a href={paperProofs.items[0].url} target="_blank" rel="noopener noreferrer">check the author's screenshot</a> before publishing.</p>
-            : !paperProofs.loading && <Alert type="warning" message="The author hasn't sent payment proof for this paper yet." />
-        )}
-        {quickPublishPaper?.status === 'accepted' && !quickPublishPaper.copyrightUrl && (
-          <Alert type="warning" message="The author has not uploaded the signed copyright form yet." />
-        )}
-        {publishError && <Alert type="error" message={publishError} />}
-      </ConfirmDialog>
+      </Modal>
 
       {/* Published: hand over the certificate */}
       <Modal
@@ -2222,7 +2241,7 @@ const AdminDashboard = () => {
         footer={certificatePaper && (
           <>
             <button type="button" className="button button-ghost" onClick={() => setCertificatePaper(null)}>Close</button>
-            {certificateLink(certificatePaper, 'button button-primary')}
+            {certificateLink(certificatePaper, { className: 'button button-primary', label: 'Open certificate' })}
           </>
         )}
       >
